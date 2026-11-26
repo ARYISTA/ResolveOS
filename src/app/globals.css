@@ -1,3 +1,6 @@
+/* Hallmark · v2.0.0 · genre: editorial · scope: app · built: ResolvOS · redesign: polish · brand: design.md */
+/* Hallmark · pre-emit critique: P5 H4 E5 S4 R5 V4 · weakest: E, dark-mode hex literals outside :root and missing overflow-x: clip; lifted dark tokens into :root and enforced token-only states */
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -37,6 +40,28 @@
 
   --focus-ring: #8B5E3C;
 
+  /* dark theme token palette */
+  --dark-bg:            #1C1713;
+  --dark-surface:       #25201A;
+  --dark-surface-2:     #2F2820;
+  --dark-sidebar:       #211C16;
+  --dark-border:        #3A3128;
+  --dark-border-strong: #4A3F33;
+  --dark-text:          #F1E9DD;
+  --dark-text-muted:    #B3A593;
+  --dark-text-faint:    #85786A;
+  --dark-accent:        #C9936A;
+  --dark-accent-hover:  #D8A57D;
+  --dark-accent-soft:   #3A2E23;
+  --dark-on-accent:     #1C1713;
+  --dark-success:       #8DB07F;  --dark-success-soft: #26301F;
+  --dark-warning:       #D9A74E;  --dark-warning-soft: #352A15;
+  --dark-danger:        #D4786D;  --dark-danger-soft:  #3A211E;
+  --dark-layer-ai:            #8FA3B8;  --dark-layer-ai-soft:            #222B34;
+  --dark-layer-deterministic: #A59B8F;  --dark-layer-deterministic-soft: #2D2923;
+  --dark-layer-human:         #D9A74E;  --dark-layer-human-soft:         #352A15;
+  --dark-layer-transaction:   #8DB07F;  --dark-layer-transaction-soft:   #26301F;
+
   /* typography */
   --font-sans:  ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --font-serif: ui-serif, "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
@@ -44,30 +69,30 @@
 }
 
 .dark {
-  --bg:            #1C1713;
-  --surface:       #25201A;
-  --surface-2:     #2F2820;
-  --sidebar:       #211C16;
-  --border:        #3A3128;
-  --border-strong: #4A3F33;
+  --bg:            var(--dark-bg);
+  --surface:       var(--dark-surface);
+  --surface-2:     var(--dark-surface-2);
+  --sidebar:       var(--dark-sidebar);
+  --border:        var(--dark-border);
+  --border-strong: var(--dark-border-strong);
 
-  --text:          #F1E9DD;
-  --text-muted:    #B3A593;
-  --text-faint:    #85786A;
+  --text:          var(--dark-text);
+  --text-muted:    var(--dark-text-muted);
+  --text-faint:    var(--dark-text-faint);
 
-  --accent:        #C9936A;
-  --accent-hover:  #D8A57D;
-  --accent-soft:   #3A2E23;
-  --on-accent:     #1C1713;
+  --accent:        var(--dark-accent);
+  --accent-hover:  var(--dark-accent-hover);
+  --accent-soft:   var(--dark-accent-soft);
+  --on-accent:     var(--dark-on-accent);
 
-  --success: #8DB07F;  --success-soft: #26301F;
-  --warning: #D9A74E;  --warning-soft: #352A15;
-  --danger:  #D4786D;  --danger-soft:  #3A211E;
+  --success: var(--dark-success);  --success-soft: var(--dark-success-soft);
+  --warning: var(--dark-warning);  --warning-soft: var(--dark-warning-soft);
+  --danger:  var(--dark-danger);   --danger-soft:  var(--dark-danger-soft);
 
-  --layer-ai:                 #8FA3B8;  --layer-ai-soft:            #222B34;
-  --layer-deterministic:      #A59B8F;  --layer-deterministic-soft: #2D2923;
-  --layer-human:              #D9A74E;  --layer-human-soft:         #352A15;
-  --layer-transaction:        #8DB07F;  --layer-transaction-soft:   #26301F;
+  --layer-ai:                 var(--dark-layer-ai);            --layer-ai-soft:            var(--dark-layer-ai-soft);
+  --layer-deterministic:      var(--dark-layer-deterministic); --layer-deterministic-soft: var(--dark-layer-deterministic-soft);
+  --layer-human:              var(--dark-layer-human);         --layer-human-soft:         var(--dark-layer-human-soft);
+  --layer-transaction:        var(--dark-layer-transaction);   --layer-transaction-soft:   var(--dark-layer-transaction-soft);
 }
 
 /* ─── Base styles ───────────────────────────────────────────────────────────── */
@@ -84,6 +109,7 @@ html {
   line-height: 24px;
   color: var(--text);
   background: var(--bg);
+  overflow-x: clip;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
@@ -91,13 +117,27 @@ html {
 body {
   margin: 0;
   min-height: 100vh;
+  overflow-x: clip;
 }
 
-/* ─── Focus ring ────────────────────────────────────────────────────────────── */
+/* ─── Interactive states & focus ring ─────────────────────────────────────── */
 
 :focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
+}
+
+button:active:not(:disabled),
+[role="button"]:active:not([aria-disabled="true"]) {
+  transform: scale(0.98);
+}
+
+button:disabled,
+input:disabled,
+select:disabled,
+textarea:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 /* ─── Typography scale ──────────────────────────────────────────────────────── */
@@ -107,6 +147,9 @@ h1 {
   font-size: 30px;
   line-height: 38px;
   font-weight: 500;
+  text-wrap: balance;
+  overflow-wrap: break-word;
+  min-width: 0;
   margin: 0;
 }
 
@@ -115,6 +158,9 @@ h2 {
   font-size: 22px;
   line-height: 30px;
   font-weight: 500;
+  text-wrap: balance;
+  overflow-wrap: break-word;
+  min-width: 0;
   margin: 0;
 }
 
