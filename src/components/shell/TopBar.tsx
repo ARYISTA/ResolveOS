@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { Bell, Moon, Sun } from "lucide-react";
+import { Bell, Database, Moon, Radio, Sun } from "lucide-react";
 import { useApp } from "@/state/AppContext";
 import { getAllDomains } from "@/lib/domains";
 
@@ -121,7 +121,7 @@ export function TopBar() {
         ))}
       </select>
 
-      {/* Mock / Live pill */}
+      {/* Mock / Live status control */}
       <button
         onClick={() =>
           dispatch({
@@ -133,17 +133,24 @@ export function TopBar() {
         style={{
           height: 32,
           padding: "0 12px",
-          borderRadius: 999,
-          border: "1px solid var(--border-strong)",
-          background:
-            state.mode === "mock" ? "var(--warning-soft)" : "var(--success-soft)",
-          color: state.mode === "mock" ? "var(--warning)" : "var(--success)",
+          borderRadius: 8,
+          border: "1px solid var(--border)",
+          background: "var(--surface-2)",
+          color: "var(--text)",
           fontSize: 12,
           fontWeight: 500,
           cursor: "pointer",
+          display: "inline-flex",
+          alignItems: "center",
+          gap: 8,
         }}
       >
-        {state.mode === "mock" ? "Mock" : "Live"}
+        {state.mode === "mock" ? (
+          <Database size={14} strokeWidth={1.5} color="var(--warning)" />
+        ) : (
+          <Radio size={14} strokeWidth={1.5} color="var(--success)" />
+        )}
+        <span>{state.mode === "mock" ? "Mock mode" : "Live mode"}</span>
       </button>
 
       {/* Notification bell */}
@@ -165,7 +172,7 @@ export function TopBar() {
           textDecoration: "none",
         }}
       >
-        <Bell size={18} strokeWidth={1.5} />
+        <Bell size={16} strokeWidth={1.5} />
         {escalationCount > 0 && (
           <span
             style={{
@@ -177,10 +184,11 @@ export function TopBar() {
               padding: "0 4px",
               borderRadius: 999,
               background: "var(--warning)",
-              color: "#ffffff",
+              color: "var(--on-accent)",
               fontSize: 10,
-              fontWeight: 700,
+              fontWeight: 600,
               fontFamily: "var(--font-mono)",
+              fontVariantNumeric: "tabular-nums",
               display: "flex",
               alignItems: "center",
               justifyContent: "center",
@@ -209,9 +217,9 @@ export function TopBar() {
         }}
       >
         {state.theme === "light" ? (
-          <Moon size={18} strokeWidth={1.5} />
+          <Moon size={16} strokeWidth={1.5} />
         ) : (
-          <Sun size={18} strokeWidth={1.5} />
+          <Sun size={16} strokeWidth={1.5} />
         )}
       </button>
     </header>
