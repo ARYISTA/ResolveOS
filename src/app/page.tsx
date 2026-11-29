@@ -48,7 +48,7 @@ export default function DomainSelectionPage() {
         margin: "0 auto",
         display: "flex",
         flexDirection: "column",
-        gap: 36,
+        gap: 32,
         paddingBottom: 48,
       }}
     >
@@ -57,13 +57,13 @@ export default function DomainSelectionPage() {
         <h1
           style={{
             fontFamily: "var(--font-serif)",
-            fontSize: 30,
-            lineHeight: "38px",
+            fontSize: 32,
+            lineHeight: "40px",
             fontWeight: 500,
             color: "var(--text)",
           }}
         >
-          ResolvOS
+          Dispute and refund resolution
         </h1>
         <p
           style={{
@@ -73,8 +73,8 @@ export default function DomainSelectionPage() {
             marginTop: 8,
           }}
         >
-          Deterministic guardrails and multi-agent AI for enterprise dispute and
-          refund resolution.
+          Policy-grounded AI arbitration checked by deterministic enforcement
+          rules and human review before any refund is disbursed.
         </p>
       </div>
 
@@ -139,13 +139,13 @@ export default function DomainSelectionPage() {
                   style={{
                     width: 40,
                     height: 40,
-                    borderRadius: "50%",
+                    borderRadius: 10,
                     background: "var(--accent-soft)",
                     color: "var(--accent)",
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "center",
-                    marginBottom: 14,
+                    marginBottom: 16,
                   }}
                 >
                   {renderDomainIcon(d.icon)}
@@ -156,9 +156,9 @@ export default function DomainSelectionPage() {
                   style={{
                     fontSize: 16,
                     lineHeight: "24px",
-                    fontWeight: 600,
+                    fontWeight: 500,
                     color: "var(--text)",
-                    marginBottom: 6,
+                    marginBottom: 4,
                   }}
                 >
                   {d.name}
@@ -188,13 +188,12 @@ export default function DomainSelectionPage() {
                 >
                   <span
                     style={{
-                      fontSize: 11,
+                      fontSize: 12,
                       fontWeight: 500,
                       color: "var(--text-faint)",
-                      letterSpacing: "0.02em",
                     }}
                   >
-                    EXAMPLE SCENARIOS
+                    Example scenarios
                   </span>
                   {d.exampleScenarios.map((scenario, idx) => (
                     <div
@@ -231,7 +230,6 @@ export default function DomainSelectionPage() {
                   fontSize: 13,
                   fontWeight: 500,
                   color: "var(--accent)",
-                  paddingTop: 4,
                 }}
               >
                 <span>Configure company</span>
