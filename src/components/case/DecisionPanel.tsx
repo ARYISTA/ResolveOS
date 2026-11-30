@@ -502,7 +502,7 @@ export function DecisionPanel({
                 <span
                   style={{
                     fontSize: 15,
-                    fontWeight: 700,
+                    fontWeight: 600,
                     color: "var(--accent)",
                     fontVariantNumeric: "tabular-nums",
                   }}
@@ -603,15 +603,14 @@ export function DecisionPanel({
           >
             <span
               style={{
-                fontSize: 11,
-                fontWeight: 600,
+                fontSize: 12,
+                fontWeight: 500,
                 color: "var(--text-faint)",
-                letterSpacing: "0.02em",
                 display: "block",
-                marginBottom: 6,
+                marginBottom: 8,
               }}
             >
-              AI REASONING SUMMARY
+              AI reasoning summary
             </span>
             <p
               style={{
