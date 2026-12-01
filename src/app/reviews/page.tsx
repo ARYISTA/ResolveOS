@@ -356,7 +356,7 @@ export default function ReviewQueuePage() {
               padding: "0 14px",
               borderRadius: 6,
               background: "var(--danger)",
-              color: "#ffffff",
+              color: "var(--on-accent)",
               fontSize: 12,
               fontWeight: 500,
               border: "none",
