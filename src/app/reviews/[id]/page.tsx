@@ -9,7 +9,7 @@ import {
   ArrowLeft,
   CheckCircle2,
   ShieldAlert,
-  Sparkles,
+  Scale,
   Paperclip,
   Lock,
 } from "lucide-react";
@@ -902,7 +902,7 @@ export default function ReviewDetailPage() {
           >
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
               <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                <Sparkles size={16} color="var(--accent)" />
+                <Scale size={16} strokeWidth={1.5} color="var(--accent)" />
                 <h4 style={{ fontSize: 14, fontWeight: 600, color: "var(--text)", margin: 0 }}>
                   AI Recommendation & Confidence
                 </h4>
