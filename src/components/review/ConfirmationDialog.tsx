@@ -193,7 +193,7 @@ export function ConfirmationDialog({
               borderRadius: 8,
               border: "none",
               background: isDanger ? "var(--danger)" : "var(--accent)",
-              color: isDanger ? "#ffffff" : "var(--on-accent)",
+              color: "var(--on-accent)",
               fontSize: 13,
               fontWeight: 500,
               cursor: isSubmitting ? "not-allowed" : "pointer",
