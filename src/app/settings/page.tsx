@@ -175,7 +175,7 @@ export default function SettingsPage() {
     <div style={{ maxWidth: 880, margin: "0 auto", display: "flex", flexDirection: "column", gap: 32 }}>
       {/* ─── Header ───────────────────────────────────────────────────────── */}
       <div>
-        <h1 style={{ fontSize: 28, fontWeight: 700, margin: 0, letterSpacing: "-0.02em" }}>
+        <h1 style={{ fontFamily: "var(--font-serif)", fontSize: 30, lineHeight: "38px", fontWeight: 500, margin: 0 }}>
           Settings
         </h1>
         <p style={{ color: "var(--text-muted)", marginTop: 6, fontSize: 14 }}>
@@ -427,7 +427,7 @@ export default function SettingsPage() {
                 borderRadius: 6,
                 border: "none",
                 background: "var(--accent)",
-                color: "#ffffff",
+                color: "var(--on-accent)",
                 fontSize: 13,
                 fontWeight: 500,
                 cursor: "pointer",
@@ -585,7 +585,7 @@ export default function SettingsPage() {
                 borderRadius: 6,
                 border: "none",
                 background: "var(--accent)",
-                color: "#ffffff",
+                color: "var(--on-accent)",
                 fontSize: 13,
                 fontWeight: 500,
                 cursor: authLoading ? "not-allowed" : "pointer",
@@ -617,15 +617,13 @@ export default function SettingsPage() {
             style={{
               fontSize: 11,
               fontWeight: 600,
-              padding: "2px 8px",
-              borderRadius: 4,
+              padding: "4px 8px",
+              borderRadius: 6,
               background: "var(--surface-2)",
               color: "var(--text-muted)",
-              letterSpacing: "0.04em",
-              textTransform: "uppercase",
             }}
           >
-            RQ2 Evaluation Config
+            RQ2 Evaluation config
           </span>
         </div>
 
@@ -641,7 +639,7 @@ export default function SettingsPage() {
           }}
         >
           <div style={{ background: "var(--surface-2)", padding: 12, borderRadius: 8 }}>
-            <span style={{ fontSize: 11, color: "var(--text-muted)", textTransform: "uppercase", fontWeight: 600 }}>
+            <span style={{ fontSize: 12, color: "var(--text-muted)", fontWeight: 500 }}>
               Decision LLM
             </span>
             <div style={{ fontSize: 13, fontWeight: 600, marginTop: 4 }}>
@@ -653,7 +651,7 @@ export default function SettingsPage() {
           </div>
 
           <div style={{ background: "var(--surface-2)", padding: 12, borderRadius: 8 }}>
-            <span style={{ fontSize: 11, color: "var(--text-muted)", textTransform: "uppercase", fontWeight: 600 }}>
+            <span style={{ fontSize: 12, color: "var(--text-muted)", fontWeight: 500 }}>
               Embedding model
             </span>
             <div style={{ fontSize: 13, fontWeight: 600, marginTop: 4 }}>
@@ -665,7 +663,7 @@ export default function SettingsPage() {
           </div>
 
           <div style={{ background: "var(--surface-2)", padding: 12, borderRadius: 8 }}>
-            <span style={{ fontSize: 11, color: "var(--text-muted)", textTransform: "uppercase", fontWeight: 600 }}>
+            <span style={{ fontSize: 12, color: "var(--text-muted)", fontWeight: 500 }}>
               Chunking policy
             </span>
             <div style={{ fontSize: 13, fontWeight: 600, marginTop: 4 }}>
@@ -677,7 +675,7 @@ export default function SettingsPage() {
           </div>
 
           <div style={{ background: "var(--surface-2)", padding: 12, borderRadius: 8 }}>
-            <span style={{ fontSize: 11, color: "var(--text-muted)", textTransform: "uppercase", fontWeight: 600 }}>
+            <span style={{ fontSize: 12, color: "var(--text-muted)", fontWeight: 500 }}>
               Retrieval Top-K
             </span>
             <div style={{ fontSize: 13, fontWeight: 600, marginTop: 4 }}>
@@ -838,14 +836,14 @@ export default function SettingsPage() {
               <span
                 style={{
                   position: "absolute",
-                  left: state.forceEscalation ? 22 : 2,
+                  left: 2,
                   top: 2,
                   width: 20,
                   height: 20,
                   borderRadius: "50%",
-                  background: "#ffffff",
-                  transition: "left 200ms ease",
-                  boxShadow: "0 1px 3px rgba(0,0,0,0.2)",
+                  background: "var(--on-accent)",
+                  transform: state.forceEscalation ? "translateX(20px)" : "translateX(0)",
+                  transition: "transform 160ms cubic-bezier(0.22, 1, 0.36, 1)",
                 }}
               />
             </label>
