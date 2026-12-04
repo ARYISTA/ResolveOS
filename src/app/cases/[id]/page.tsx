@@ -782,7 +782,7 @@ export default function CaseDetailsPage() {
             <RefreshCw size={15} className="animate-spin" />
             <span>
               Connection lost. Reconnecting to live pipeline stream with
-              backoff...
+              backoff…
             </span>
           </div>
           <span
@@ -971,10 +971,9 @@ export default function CaseDetailsPage() {
                 <>
                   <Activity
                     size={14}
-                    strokeWidth={2}
-                    className="animate-pulse"
+                    strokeWidth={1.5}
                   />
-                  <span>PIPELINE RUNNING</span>
+                  <span>Pipeline running</span>
                 </>
               )}
             </div>
