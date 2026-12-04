@@ -339,7 +339,7 @@ export default function ComparePage() {
           {isRunning ? (
             <>
               <RefreshCw size={14} className="animate-spin" />
-              <span>Running benchmark...</span>
+              <span>Running benchmark…</span>
             </>
           ) : (
             <>
@@ -453,13 +453,12 @@ export default function ComparePage() {
                       {isHybrid && (
                         <span
                           style={{
-                            fontSize: 10,
-                            fontWeight: 600,
-                            padding: "2px 6px",
-                            borderRadius: 4,
+                            fontSize: 11,
+                            fontWeight: 500,
+                            padding: "2px 8px",
+                            borderRadius: 6,
                             background: "var(--accent-soft)",
                             color: "var(--accent)",
-                            textTransform: "uppercase",
                           }}
                         >
                           Proposed
