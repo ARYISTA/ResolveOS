@@ -343,7 +343,7 @@ export default function CustomerSimulatorPage() {
               cursor: "pointer",
             }}
           >
-            <option value="">Choose preset scenario...</option>
+            <option value="">Choose preset scenario…</option>
             {domainConfig.presets.map((p) => (
               <option key={p.id} value={p.id}>
                 [{p.tag}] {p.label}
