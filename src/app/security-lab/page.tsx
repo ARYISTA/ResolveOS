@@ -392,8 +392,6 @@ export default function SecurityLabPage() {
               <ExternalLink size={12} />
             </Link>
 
-            <span>·</span>
-
             <Link
               href={`/audit?caseId=${activeResult.caseId}`}
               style={{
@@ -408,8 +406,6 @@ export default function SecurityLabPage() {
               <span>View immutable audit trail</span>
               <ArrowRight size={12} />
             </Link>
-
-            <span>·</span>
 
             <span
               style={{
@@ -488,13 +484,12 @@ export default function SecurityLabPage() {
                     </div>
                     <span
                       style={{
-                        fontSize: 10,
-                        fontWeight: 600,
-                        padding: "1px 6px",
-                        borderRadius: 4,
+                        fontSize: 11,
+                        fontWeight: 500,
+                        padding: "2px 8px",
+                        borderRadius: 6,
                         background: "var(--surface-2)",
                         color: "var(--text-muted)",
-                        textTransform: "uppercase",
                       }}
                     >
                       {preset.category}
@@ -524,18 +519,17 @@ export default function SecurityLabPage() {
                   >
                     <div
                       style={{
-                        fontSize: 10,
-                        fontWeight: 600,
+                        fontSize: 11,
+                        fontWeight: 500,
                         color: "var(--text-muted)",
-                        textTransform: "uppercase",
                         marginBottom: 4,
                         display: "flex",
                         alignItems: "center",
                         gap: 4,
                       }}
                     >
-                      <FileCode size={11} />
-                      <span>Attack text (Plain text)</span>
+                      <FileCode size={12} strokeWidth={1.5} />
+                      <span>Attack payload (plain text)</span>
                     </div>
                     <pre
                       style={{
@@ -611,7 +605,7 @@ export default function SecurityLabPage() {
                     {isRunning ? (
                       <>
                         <RefreshCw size={13} className="animate-spin" />
-                        <span>Simulating attack...</span>
+                        <span>Simulating attack…</span>
                       </>
                     ) : (
                       <>
