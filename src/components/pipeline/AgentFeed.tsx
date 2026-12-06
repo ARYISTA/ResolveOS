@@ -88,7 +88,7 @@ export function AgentFeed({ messages }: AgentFeedProps) {
         >
           {messages.length === 0 ? (
             <p style={{ fontSize: 13, color: "var(--text-faint)", margin: 0 }}>
-              Waiting for agent activity...
+              Waiting for agent activity…
             </p>
           ) : (
             messages.map((item) => (
