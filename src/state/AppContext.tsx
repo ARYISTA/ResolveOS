@@ -417,7 +417,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                     borderRadius: 6,
                     border: "none",
                     background: "var(--accent)",
-                    color: "#ffffff",
+                    color: "var(--on-accent)",
                     fontSize: 13,
                     fontWeight: 500,
                     cursor: reloginLoading ? "not-allowed" : "pointer",
