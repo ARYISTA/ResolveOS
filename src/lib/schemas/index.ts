@@ -85,7 +85,7 @@ export const WsNodeCompleted = z.object({
   caseId: z.string(),
   node: NodeName,
   durationMs: z.number(),
-  output: z.record(z.unknown()),
+  output: z.record(z.string(), z.unknown()),
 });
 
 export const WsNodeFailed = z.object({

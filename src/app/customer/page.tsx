@@ -22,9 +22,14 @@ import type { ScenarioPreset, MockTransaction } from "@/lib/schemas";
 
 // ─── Zod validation schema for customer complaint ─────────────────────────────
 
+// Zod 4 replacement for Zod 3's `invalid_type_error`: only invalid-type issues
+// (e.g. NaN after coercion) get the custom message; other issues keep their own.
+const invalidAmountMessage = (issue: { code: string }) =>
+  issue.code === "invalid_type" ? "Enter a valid amount" : undefined;
+
 const complaintSchema = z.object({
   requestedAmount: z.coerce
-    .number({ invalid_type_error: "Enter a valid amount" })
+    .number({ error: invalidAmountMessage })
     .positive("Requested amount must be greater than ₹0"),
   message: z
     .string()
@@ -32,7 +37,10 @@ const complaintSchema = z.object({
     .min(1, "Please provide dispute details or description"),
 });
 
-type ComplaintFormValues = z.infer<typeof complaintSchema>;
+// z.coerce fields accept `unknown` input and produce numbers, so the form's input and
+// output types differ under Zod 4 + @hookform/resolvers 7.
+type ComplaintFormInput = z.input<typeof complaintSchema>;
+type ComplaintFormValues = z.output<typeof complaintSchema>;
 
 export default function CustomerSimulatorPage() {
   const router = useRouter();
@@ -58,7 +66,7 @@ export default function CustomerSimulatorPage() {
     setValue,
     watch,
     formState: { errors, isSubmitting },
-  } = useForm<ComplaintFormValues>({
+  } = useForm<ComplaintFormInput, unknown, ComplaintFormValues>({
     resolver: zodResolver(complaintSchema),
     defaultValues: {
       requestedAmount: 0,
