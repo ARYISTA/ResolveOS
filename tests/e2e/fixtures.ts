@@ -30,9 +30,15 @@ export const test = base.extend<{ browserIssues: string[] }>({
 
 export { expect };
 
-/** Non-empty alert texts (excludes Next.js' empty route announcer). */
+/**
+ * Non-empty alert texts rendered by the app. Excludes Next.js' route announcer
+ * (`#__next-route-announcer__`, role=alert): it was empty in these flows on Next 14,
+ * but Next 16 fills it with the document title after client-side navigation.
+ */
 export async function alertTexts(page: Page): Promise<string[]> {
-  const texts = await page.getByRole("alert").allInnerTexts();
+  const texts = await page
+    .locator('[role="alert"]:not(#__next-route-announcer__)')
+    .allInnerTexts();
   return texts.map((t) => t.trim()).filter(Boolean);
 }
 

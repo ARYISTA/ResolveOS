@@ -78,6 +78,9 @@ export default function PolicyViewerPage() {
       const match = hash.match(/page=(\d+)/);
       if (match && match[1]) {
         const pageNum = parseInt(match[1], 10);
+        // Two-pass rendering: window.location is unavailable during server rendering, so
+        // the hash can only be read after hydration (https://react.dev/reference/react-dom/client/hydrateRoot#handling-different-client-and-server-content).
+        // eslint-disable-next-line react-hooks/set-state-in-effect
         setActivePage(pageNum);
       }
     }
