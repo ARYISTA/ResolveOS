@@ -31,21 +31,29 @@ export default function PoliciesPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const loadPoliciesData = useCallback(async () => {
+  // State is only updated in promise callbacks, so this can run from an effect
+  // (react-hooks/set-state-in-effect); getPolicies is async and never throws synchronously.
+  // The effect only runs on mount, when isLoading is already true and error null.
+  const loadPoliciesData = useCallback(
+    () =>
+      getPolicies()
+        .then((data) => setPolicies(data))
+        .catch((err: unknown) =>
+          setError(err instanceof Error ? err.message : "Failed to load policies")
+        )
+        .finally(() => setIsLoading(false)),
+    []
+  );
+
+  // Retry button: show the loading state, then refetch.
+  const refreshPoliciesData = () => {
     setIsLoading(true);
     setError(null);
-    try {
-      const data = await getPolicies();
-      setPolicies(data);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load policies");
-    } finally {
-      setIsLoading(false);
-    }
-  }, []);
+    void loadPoliciesData();
+  };
 
   useEffect(() => {
-    loadPoliciesData();
+    void loadPoliciesData();
   }, [loadPoliciesData]);
 
   // Group policies by company
@@ -121,7 +129,7 @@ export default function PoliciesPage() {
             {error}
           </p>
           <button
-            onClick={loadPoliciesData}
+            onClick={refreshPoliciesData}
             style={{
               display: "inline-flex",
               alignItems: "center",

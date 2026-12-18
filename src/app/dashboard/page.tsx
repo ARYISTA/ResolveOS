@@ -42,35 +42,48 @@ export default function DashboardPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const loadDashboardData = useCallback(async () => {
-    setIsLoading(true);
-    setError(null);
-    try {
-      const companyId = activeCompany?.id || undefined;
-      const [metricsData, recentData, escalationsData] = await Promise.all([
+  // A plain value (not `activeCompany?.id` inline) so the React Compiler can
+  // preserve the useCallback dependencies below.
+  const companyId = activeCompany?.id || undefined;
+
+  // State is only updated in promise callbacks, so this can run from an effect
+  // (react-hooks/set-state-in-effect). The loaders are async and never throw synchronously.
+  const loadDashboardData = useCallback(
+    () =>
+      Promise.all([
         getDashboardMetrics(companyId),
         getRecentCases(companyId, 10),
         getEscalations(),
-      ]);
+      ])
+        .then(([metricsData, recentData, escalationsData]) => {
+          setMetrics(metricsData);
+          setRecentCases(recentData);
+          // Filter escalations for active company if set, up to 5
+          const filteredEscalations = companyId
+            ? escalationsData.filter((e) => e.companyId === companyId)
+            : escalationsData;
+          setPendingEscalations(filteredEscalations.slice(0, 5));
+        })
+        .catch((err: unknown) =>
+          setError(
+            err instanceof Error ? err.message : "Failed to load dashboard metrics"
+          )
+        )
+        .finally(() => setIsLoading(false)),
+    [companyId]
+  );
 
-      setMetrics(metricsData);
-      setRecentCases(recentData);
-      // Filter escalations for active company if set, up to 5
-      const filteredEscalations = companyId
-        ? escalationsData.filter((e) => e.companyId === companyId)
-        : escalationsData;
-      setPendingEscalations(filteredEscalations.slice(0, 5));
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Failed to load dashboard metrics"
-      );
-    } finally {
-      setIsLoading(false);
-    }
-  }, [activeCompany?.id]);
+  // Company changed: enter the loading state during render, before the effect refetches
+  // (https://react.dev/learn/you-might-not-need-an-effect#adjusting-some-state-when-a-prop-changes).
+  const [loadingCompanyId, setLoadingCompanyId] = useState(companyId);
+  if (loadingCompanyId !== companyId) {
+    setLoadingCompanyId(companyId);
+    setIsLoading(true);
+    setError(null);
+  }
 
   useEffect(() => {
-    loadDashboardData();
+    void loadDashboardData();
   }, [loadDashboardData]);
 
   // ─── Loading Skeleton State ────────────────────────────────────────────────

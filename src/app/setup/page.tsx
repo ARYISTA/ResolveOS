@@ -101,12 +101,15 @@ export default function SetupWizardPage() {
     }
   }, [activeCompany, setValue]);
 
-  // If user changed domain in topbar, reset company to match
-  useEffect(() => {
-    if (domainConfig && (!selectedCompanyId || !domainConfig.companies.some(c => c.id === selectedCompanyId))) {
-      setSelectedCompanyId(domainConfig.companies[0]?.id || "");
+  // If user changed domain in topbar, reset company to match. Adjusted during render
+  // rather than in an effect (https://react.dev/learn/you-might-not-need-an-effect#adjusting-some-state-when-a-prop-changes);
+  // the equality guard makes it settle after one extra render.
+  if (domainConfig && (!selectedCompanyId || !domainConfig.companies.some(c => c.id === selectedCompanyId))) {
+    const fallbackCompanyId = domainConfig.companies[0]?.id || "";
+    if (fallbackCompanyId !== selectedCompanyId) {
+      setSelectedCompanyId(fallbackCompanyId);
     }
-  }, [domainConfig, selectedCompanyId]);
+  }
 
   // Handle starting ingestion when a file is selected in Step 2
   const handleSelectFile = (file: PolicyFileInfo) => {

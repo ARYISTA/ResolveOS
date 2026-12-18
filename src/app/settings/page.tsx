@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState } from "react";
 import {
   Server,
   Wifi,
@@ -43,18 +43,25 @@ export default function SettingsPage() {
   const [password, setPassword] = useState("");
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
-  const [hasToken, setHasToken] = useState(false);
+  // Initial token status. The token is held in memory only (lib/api/client), so it is
+  // always null on a full page load and server render; reading it in the initialiser is
+  // hydration-safe and avoids a setState-in-effect.
+  const [hasToken, setHasToken] = useState(() => Boolean(getAuthToken()));
 
-  // Check initial token status
-  useEffect(() => {
-    setHasToken(Boolean(getAuthToken()));
-  }, []);
-
-  // Synchronize local input state if AppContext changes
-  useEffect(() => {
+  // Synchronize local input state if AppContext changes. Adjusted during render rather
+  // than in an effect (https://react.dev/learn/you-might-not-need-an-effect#adjusting-some-state-when-a-prop-changes).
+  const [syncedUrls, setSyncedUrls] = useState({
+    apiBaseUrl: state.apiBaseUrl,
+    wsUrl: state.wsUrl,
+  });
+  if (
+    syncedUrls.apiBaseUrl !== state.apiBaseUrl ||
+    syncedUrls.wsUrl !== state.wsUrl
+  ) {
+    setSyncedUrls({ apiBaseUrl: state.apiBaseUrl, wsUrl: state.wsUrl });
     setApiBaseUrl(state.apiBaseUrl);
     setWsUrl(state.wsUrl);
-  }, [state.apiBaseUrl, state.wsUrl]);
+  }
 
   // Test connection button handler
   const handleTestConnection = async () => {

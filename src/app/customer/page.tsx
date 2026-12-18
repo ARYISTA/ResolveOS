@@ -3,7 +3,7 @@
 import { useState, useEffect, ChangeEvent } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { useForm } from "react-hook-form";
+import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import {
@@ -64,7 +64,7 @@ export default function CustomerSimulatorPage() {
     register,
     handleSubmit,
     setValue,
-    watch,
+    control,
     formState: { errors, isSubmitting },
   } = useForm<ComplaintFormInput, unknown, ComplaintFormValues>({
     resolver: zodResolver(complaintSchema),
@@ -74,23 +74,35 @@ export default function CustomerSimulatorPage() {
     },
   });
 
-  const messageValue = watch("message") || "";
+  // useWatch instead of watch(): watch() cannot be memoized safely, so React Compiler
+  // skips the whole component (react-hooks/incompatible-library).
+  const messageValue = useWatch({ control, name: "message" }) || "";
 
-  // Set default customer and transaction when domain/company loads
-  useEffect(() => {
-    if (domainConfig && domainConfig.customers.length > 0 && !selectedCustomerId) {
-      const firstCust = domainConfig.customers[0];
-      setSelectedCustomerId(firstCust.id);
+  // Set default customer and transaction when domain/company loads. The selections are
+  // adjusted during render rather than in an effect
+  // (https://react.dev/learn/you-might-not-need-an-effect#adjusting-some-state-when-a-prop-changes);
+  // `!selectedCustomerId` makes it run once per seeding.
+  const [amountSeed, setAmountSeed] = useState<{ amount: number } | null>(null);
+  if (domainConfig && domainConfig.customers.length > 0 && !selectedCustomerId) {
+    const firstCust = domainConfig.customers[0];
+    setSelectedCustomerId(firstCust.id);
 
-      const custTxns = domainConfig.transactions.filter(
-        (t) => t.customerId === firstCust.id
-      );
-      if (custTxns.length > 0) {
-        setSelectedTransactionId(custTxns[0].id);
-        setValue("requestedAmount", custTxns[0].amount);
-      }
+    const custTxns = domainConfig.transactions.filter(
+      (t) => t.customerId === firstCust.id
+    );
+    if (custTxns.length > 0) {
+      setSelectedTransactionId(custTxns[0].id);
+      setAmountSeed({ amount: custTxns[0].amount });
     }
-  }, [domainConfig, selectedCustomerId, setValue]);
+  }
+
+  // The form store belongs to react-hook-form (external to React state), so the seeded
+  // amount is written to it from an effect.
+  useEffect(() => {
+    if (amountSeed) {
+      setValue("requestedAmount", amountSeed.amount);
+    }
+  }, [amountSeed, setValue]);
 
   // When customer changes, update transactions
   const handleCustomerChange = (e: ChangeEvent<HTMLSelectElement>) => {
