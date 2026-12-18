@@ -1,0 +1,87 @@
+name: CI
+
+# Security model:
+# - `pull_request` (never `pull_request_target`): PRs from forks run with a read-only
+#   token and no access to repository secrets.
+# - Workflow uses no secrets; the build uses default (mock-capable) configuration.
+# - Third-party actions are pinned to full commit SHAs (tag shown in the comment).
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NEXT_TELEMETRY_DISABLED: '1'
+
+jobs:
+  verify:
+    name: Typecheck, lint, build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          cache: npm
+
+      - name: Install dependencies (lockfile)
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Production build
+        run: npm run build
+
+  dependency-audit:
+    # Separate job so a dependency advisory never hides typecheck/lint/build results.
+    # Gate: fails on CRITICAL production advisories. HIGH (and lower) advisories are
+    # printed in the log and summarised in the job summary, but do not fail the job yet.
+    name: Dependency audit (blocks critical, reports all)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+
+      - name: Summarise production advisories by severity
+        if: always()
+        run: |
+          npm audit --omit=dev --json > audit.json || true
+          node -e '
+            const a = require("./audit.json");
+            const m = (a.metadata && a.metadata.vulnerabilities) || {};
+            const lines = ["### npm audit (production dependencies)", "",
+              "| critical | high | moderate | low |", "|---|---|---|---|",
+              `| ${m.critical||0} | ${m.high||0} | ${m.moderate||0} | ${m.low||0} |`, ""];
+            for (const [name, v] of Object.entries(a.vulnerabilities || {})) {
+              lines.push(`- **${name}** (${v.severity})`);
+            }
+            require("fs").appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join("\n") + "\n");
+          '
+
+      - name: Fail on critical production advisories (full report printed)
+        run: npm audit --omit=dev --audit-level=critical
