@@ -111,7 +111,11 @@ export default function PolicyViewerPage() {
       // did. React Compiler forbids mutating globals (react-hooks/immutability), and Next.js
       // integrates native pushState with its router. Nothing in the app listens for
       // hashchange or uses :target, so the missing hashchange event is not observable.
-      window.history.pushState(null, "", `#page=${chunk.page}`);
+      // Unlike location.hash, pushState adds an entry even when the hash is unchanged.
+      const nextHash = `#page=${chunk.page}`;
+      if (window.location.hash !== nextHash) {
+        window.history.pushState(null, "", nextHash);
+      }
     }
     if (iframeRef.current && policy) {
       const activeVer =

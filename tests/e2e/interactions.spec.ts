@@ -99,6 +99,63 @@ test.describe("policy viewer chunk selection", () => {
     await page.goBack();
     await expect(page).toHaveURL(/\/policies\/pol-banking-v1$/);
   });
+
+  const historyLength = (page: import("@playwright/test").Page) =>
+    page.evaluate(() => window.history.length);
+
+  test("selecting the same chunk repeatedly adds only one history entry", async ({ page }) => {
+    await page.goto("/policies/pol-banking-v1");
+    await expect(chunk(page, 1)).toHaveAttribute("aria-pressed", "true");
+    const initial = await historyLength(page);
+
+    await chunk(page, 5).click();
+    await expect(page).toHaveURL(/#page=5$/);
+    expect(await historyLength(page)).toBe(initial + 1);
+
+    await chunk(page, 5).click();
+    await chunk(page, 5).click();
+    await expect(chunk(page, 5)).toHaveAttribute("aria-pressed", "true");
+    expect(await historyLength(page)).toBe(initial + 1);
+
+    // One Back leaves the chunk, however often it was clicked.
+    await page.goBack();
+    await expect(page).toHaveURL(/\/policies\/pol-banking-v1$/);
+  });
+
+  test("selecting the chunk already in the URL hash on load adds no history entry", async ({ page }) => {
+    await page.goto("/policies/pol-banking-v1#page=3");
+    await expect(chunk(page, 3)).toHaveAttribute("aria-pressed", "true");
+    const initial = await historyLength(page);
+
+    await chunk(page, 3).click();
+    expect(await historyLength(page)).toBe(initial);
+
+    await chunk(page, 5).click();
+    await expect(page).toHaveURL(/#page=5$/);
+    expect(await historyLength(page)).toBe(initial + 1);
+  });
+
+  // Only the URL is asserted after Back: the highlighted chunk does not follow it, on
+  // Next.js 14 either.
+  test("each different chunk adds one history entry and Back restores the previous URL", async ({ page }) => {
+    await page.goto("/policies/pol-banking-v1");
+    await expect(chunk(page, 1)).toHaveAttribute("aria-pressed", "true");
+    const initial = await historyLength(page);
+
+    await chunk(page, 3).click();
+    await expect(page).toHaveURL(/#page=3$/);
+    expect(await historyLength(page)).toBe(initial + 1);
+
+    await chunk(page, 5).click();
+    await expect(page).toHaveURL(/#page=5$/);
+    await expect(chunk(page, 5)).toHaveAttribute("aria-pressed", "true");
+    expect(await historyLength(page)).toBe(initial + 2);
+
+    await page.goBack();
+    await expect(page).toHaveURL(/#page=3$/);
+    await page.goBack();
+    await expect(page).toHaveURL(/\/policies\/pol-banking-v1$/);
+  });
 });
 
 test.describe("settings", () => {
