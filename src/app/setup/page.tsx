@@ -29,13 +29,18 @@ import { ChunkTable } from "@/components/policy/ChunkTable";
 
 // ─── Zod validation schema for Step 3 thresholds ─────────────────────────────
 
+// Zod 4 replacement for Zod 3's `invalid_type_error`: only invalid-type issues
+// (e.g. NaN after coercion) get the custom message; other issues keep their own.
+const invalidAmountMessage = (issue: { code: string }) =>
+  issue.code === "invalid_type" ? "Enter a valid amount" : undefined;
+
 const thresholdsSchema = z
   .object({
     autoApproveLimit: z.coerce
-      .number({ invalid_type_error: "Enter a valid amount" })
+      .number({ error: invalidAmountMessage })
       .min(1, "Auto-approve limit must be at least ₹1"),
     hitlLimit: z.coerce
-      .number({ invalid_type_error: "Enter a valid amount" })
+      .number({ error: invalidAmountMessage })
       .min(1, "HITL trigger limit must be at least ₹1"),
   })
   .refine((data) => data.autoApproveLimit <= data.hitlLimit, {
@@ -43,7 +48,10 @@ const thresholdsSchema = z
     path: ["autoApproveLimit"],
   });
 
-type ThresholdsFormValues = z.infer<typeof thresholdsSchema>;
+// z.coerce fields accept `unknown` input and produce numbers, so the form's input and
+// output types differ under Zod 4 + @hookform/resolvers 7.
+type ThresholdsFormInput = z.input<typeof thresholdsSchema>;
+type ThresholdsFormValues = z.output<typeof thresholdsSchema>;
 
 export default function SetupWizardPage() {
   const router = useRouter();
@@ -77,7 +85,7 @@ export default function SetupWizardPage() {
     handleSubmit,
     setValue,
     formState: { errors, isSubmitting },
-  } = useForm<ThresholdsFormValues>({
+  } = useForm<ThresholdsFormInput, unknown, ThresholdsFormValues>({
     resolver: zodResolver(thresholdsSchema),
     defaultValues: {
       autoApproveLimit: activeCompany?.autoApproveThreshold ?? 5000,
@@ -93,12 +101,15 @@ export default function SetupWizardPage() {
     }
   }, [activeCompany, setValue]);
 
-  // If user changed domain in topbar, reset company to match
-  useEffect(() => {
-    if (domainConfig && (!selectedCompanyId || !domainConfig.companies.some(c => c.id === selectedCompanyId))) {
-      setSelectedCompanyId(domainConfig.companies[0]?.id || "");
+  // If user changed domain in topbar, reset company to match. Adjusted during render
+  // rather than in an effect (https://react.dev/learn/you-might-not-need-an-effect#adjusting-some-state-when-a-prop-changes);
+  // the equality guard makes it settle after one extra render.
+  if (domainConfig && (!selectedCompanyId || !domainConfig.companies.some(c => c.id === selectedCompanyId))) {
+    const fallbackCompanyId = domainConfig.companies[0]?.id || "";
+    if (fallbackCompanyId !== selectedCompanyId) {
+      setSelectedCompanyId(fallbackCompanyId);
     }
-  }, [domainConfig, selectedCompanyId]);
+  }
 
   // Handle starting ingestion when a file is selected in Step 2
   const handleSelectFile = (file: PolicyFileInfo) => {

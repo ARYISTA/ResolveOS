@@ -3,7 +3,7 @@
 import { useState, useEffect, ChangeEvent } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { useForm } from "react-hook-form";
+import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import {
@@ -22,9 +22,14 @@ import type { ScenarioPreset, MockTransaction } from "@/lib/schemas";
 
 // ─── Zod validation schema for customer complaint ─────────────────────────────
 
+// Zod 4 replacement for Zod 3's `invalid_type_error`: only invalid-type issues
+// (e.g. NaN after coercion) get the custom message; other issues keep their own.
+const invalidAmountMessage = (issue: { code: string }) =>
+  issue.code === "invalid_type" ? "Enter a valid amount" : undefined;
+
 const complaintSchema = z.object({
   requestedAmount: z.coerce
-    .number({ invalid_type_error: "Enter a valid amount" })
+    .number({ error: invalidAmountMessage })
     .positive("Requested amount must be greater than ₹0"),
   message: z
     .string()
@@ -32,7 +37,10 @@ const complaintSchema = z.object({
     .min(1, "Please provide dispute details or description"),
 });
 
-type ComplaintFormValues = z.infer<typeof complaintSchema>;
+// z.coerce fields accept `unknown` input and produce numbers, so the form's input and
+// output types differ under Zod 4 + @hookform/resolvers 7.
+type ComplaintFormInput = z.input<typeof complaintSchema>;
+type ComplaintFormValues = z.output<typeof complaintSchema>;
 
 export default function CustomerSimulatorPage() {
   const router = useRouter();
@@ -56,9 +64,9 @@ export default function CustomerSimulatorPage() {
     register,
     handleSubmit,
     setValue,
-    watch,
+    control,
     formState: { errors, isSubmitting },
-  } = useForm<ComplaintFormValues>({
+  } = useForm<ComplaintFormInput, unknown, ComplaintFormValues>({
     resolver: zodResolver(complaintSchema),
     defaultValues: {
       requestedAmount: 0,
@@ -66,23 +74,35 @@ export default function CustomerSimulatorPage() {
     },
   });
 
-  const messageValue = watch("message") || "";
+  // useWatch instead of watch(): watch() cannot be memoized safely, so React Compiler
+  // skips the whole component (react-hooks/incompatible-library).
+  const messageValue = useWatch({ control, name: "message" }) || "";
 
-  // Set default customer and transaction when domain/company loads
-  useEffect(() => {
-    if (domainConfig && domainConfig.customers.length > 0 && !selectedCustomerId) {
-      const firstCust = domainConfig.customers[0];
-      setSelectedCustomerId(firstCust.id);
+  // Set default customer and transaction when domain/company loads. The selections are
+  // adjusted during render rather than in an effect
+  // (https://react.dev/learn/you-might-not-need-an-effect#adjusting-some-state-when-a-prop-changes);
+  // `!selectedCustomerId` makes it run once per seeding.
+  const [amountSeed, setAmountSeed] = useState<{ amount: number } | null>(null);
+  if (domainConfig && domainConfig.customers.length > 0 && !selectedCustomerId) {
+    const firstCust = domainConfig.customers[0];
+    setSelectedCustomerId(firstCust.id);
 
-      const custTxns = domainConfig.transactions.filter(
-        (t) => t.customerId === firstCust.id
-      );
-      if (custTxns.length > 0) {
-        setSelectedTransactionId(custTxns[0].id);
-        setValue("requestedAmount", custTxns[0].amount);
-      }
+    const custTxns = domainConfig.transactions.filter(
+      (t) => t.customerId === firstCust.id
+    );
+    if (custTxns.length > 0) {
+      setSelectedTransactionId(custTxns[0].id);
+      setAmountSeed({ amount: custTxns[0].amount });
     }
-  }, [domainConfig, selectedCustomerId, setValue]);
+  }
+
+  // The form store belongs to react-hook-form (external to React state), so the seeded
+  // amount is written to it from an effect.
+  useEffect(() => {
+    if (amountSeed) {
+      setValue("requestedAmount", amountSeed.amount);
+    }
+  }, [amountSeed, setValue]);
 
   // When customer changes, update transactions
   const handleCustomerChange = (e: ChangeEvent<HTMLSelectElement>) => {

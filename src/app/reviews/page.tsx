@@ -90,24 +90,41 @@ export default function ReviewQueuePage() {
   const [error, setError] = useState<string | null>(null);
   const [, setTick] = useState(0);
 
-  // Fetch escalated cases
-  const loadEscalations = useCallback(async () => {
-    try {
-      setIsLoading(true);
-      setError(null);
-      const data = await getEscalations();
-      setCases(data);
-    } catch (err: unknown) {
-      setError(
-        err instanceof Error ? err.message : "Failed to load review queue"
-      );
-    } finally {
-      setIsLoading(false);
-    }
-  }, []);
+  // Fetch escalated cases. State is only updated in promise callbacks, so this can run
+  // from an effect (react-hooks/set-state-in-effect); getEscalations is async and never
+  // throws synchronously.
+  const loadEscalations = useCallback(
+    () =>
+      getEscalations()
+        .then((data) => setCases(data))
+        .catch((err: unknown) =>
+          setError(
+            err instanceof Error ? err.message : "Failed to load review queue"
+          )
+        )
+        .finally(() => setIsLoading(false)),
+    []
+  );
+
+  // Refresh/Retry buttons: show the loading state, then refetch.
+  const refreshEscalations = () => {
+    setIsLoading(true);
+    setError(null);
+    void loadEscalations();
+  };
+
+  // Mode or domain changed: enter the loading state during render, before the effect
+  // refetches (https://react.dev/learn/you-might-not-need-an-effect#adjusting-some-state-when-a-prop-changes).
+  const reviewsQueryKey = JSON.stringify([state.mode, state.domain]);
+  const [loadingQueryKey, setLoadingQueryKey] = useState(reviewsQueryKey);
+  if (loadingQueryKey !== reviewsQueryKey) {
+    setLoadingQueryKey(reviewsQueryKey);
+    setIsLoading(true);
+    setError(null);
+  }
 
   useEffect(() => {
-    loadEscalations();
+    void loadEscalations();
   }, [loadEscalations, state.mode, state.domain]);
 
   // Live WebSocket updates
@@ -221,7 +238,7 @@ export default function ReviewQueuePage() {
 
           <button
             type="button"
-            onClick={loadEscalations}
+            onClick={refreshEscalations}
             disabled={isLoading}
             style={{
               display: "inline-flex",
@@ -350,7 +367,7 @@ export default function ReviewQueuePage() {
 
           <button
             type="button"
-            onClick={loadEscalations}
+            onClick={refreshEscalations}
             style={{
               height: 32,
               padding: "0 14px",

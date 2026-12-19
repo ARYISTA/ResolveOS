@@ -50,9 +50,13 @@ function AuditTableContent() {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
+  // Re-sync the input when the URL's caseId changes. Adjusted during render rather than
+  // in an effect (https://react.dev/learn/you-might-not-need-an-effect#adjusting-some-state-when-a-prop-changes).
+  const [syncedCaseId, setSyncedCaseId] = useState(currentCaseId);
+  if (syncedCaseId !== currentCaseId) {
+    setSyncedCaseId(currentCaseId);
     setCaseIdInput(currentCaseId);
-  }, [currentCaseId]);
+  }
 
   // URL update helper
   const updateUrlParams = useCallback(
@@ -71,27 +75,43 @@ function AuditTableContent() {
   );
 
   // Fetch audit records
-  const fetchAuditData = useCallback(async () => {
-    setIsLoading(true);
-    setError(null);
-    try {
-      const data = await getAuditEvents({
+  // State is only updated in promise callbacks, so this can run from an effect
+  // (react-hooks/set-state-in-effect). getAuditEvents is async and never throws synchronously.
+  const fetchAuditData = useCallback(
+    () =>
+      getAuditEvents({
         action: currentAction !== "ALL" ? currentAction : undefined,
         actorType: currentActorType !== "ALL" ? currentActorType : undefined,
         caseId: currentCaseId || undefined,
-      });
-      setEvents(data);
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Failed to load audit records"
-      );
-    } finally {
-      setIsLoading(false);
-    }
-  }, [currentAction, currentActorType, currentCaseId]);
+      })
+        .then((data) => setEvents(data))
+        .catch((err: unknown) =>
+          setError(
+            err instanceof Error ? err.message : "Failed to load audit records"
+          )
+        )
+        .finally(() => setIsLoading(false)),
+    [currentAction, currentActorType, currentCaseId]
+  );
+
+  // Refresh/Retry buttons: show the loading state, then refetch.
+  const refreshAuditData = () => {
+    setIsLoading(true);
+    setError(null);
+    void fetchAuditData();
+  };
+
+  // Filters changed: enter the loading state during render, before the effect refetches.
+  const auditQueryKey = JSON.stringify([currentAction, currentActorType, currentCaseId]);
+  const [loadingQueryKey, setLoadingQueryKey] = useState(auditQueryKey);
+  if (loadingQueryKey !== auditQueryKey) {
+    setLoadingQueryKey(auditQueryKey);
+    setIsLoading(true);
+    setError(null);
+  }
 
   useEffect(() => {
-    fetchAuditData();
+    void fetchAuditData();
   }, [fetchAuditData]);
 
   // Toggle row expansion
@@ -234,7 +254,7 @@ function AuditTableContent() {
 
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
           <button
-            onClick={fetchAuditData}
+            onClick={refreshAuditData}
             aria-label="Refresh audit records"
             style={{
               display: "inline-flex",
@@ -543,7 +563,7 @@ function AuditTableContent() {
             {error}
           </p>
           <button
-            onClick={fetchAuditData}
+            onClick={refreshAuditData}
             style={{
               display: "inline-flex",
               alignItems: "center",

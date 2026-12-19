@@ -28,35 +28,53 @@ import type {
   Decision,
 } from "@/lib/schemas";
 
+const INITIAL_PRESET_ID = COMPARISON_OPTIONS[0].id;
+
 export default function ComparePage() {
-  const [selectedPresetId, setSelectedPresetId] = useState<string>(
-    COMPARISON_OPTIONS[0].id
-  );
+  const [selectedPresetId, setSelectedPresetId] =
+    useState<string>(INITIAL_PRESET_ID);
   const [comparisonResult, setComparisonResult] =
     useState<ComparisonRunResult | null>(null);
-  const [isRunning, setIsRunning] = useState<boolean>(false);
+  // The initial comparison starts on mount, so the page begins in the running state.
+  const [isRunning, setIsRunning] = useState<boolean>(true);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
 
-  const executeComparison = useCallback(async (presetId: string) => {
+  // State is only updated in promise callbacks, so this can run from an effect
+  // (react-hooks/set-state-in-effect); runComparison is async and never throws synchronously.
+  const fetchComparison = useCallback(
+    (presetId: string) =>
+      runComparison(presetId)
+        .then((res) => setComparisonResult(res))
+        .catch((err: unknown) =>
+          setError(
+            err instanceof Error ? err.message : "Failed to run architecture comparison"
+          )
+        )
+        .finally(() => {
+          setIsRunning(false);
+          setIsLoading(false);
+        }),
+    []
+  );
+
+  // Run/Retry buttons and preset changes: show the running state, then run.
+  const executeComparison = (presetId: string) => {
     setIsRunning(true);
     setError(null);
-    try {
-      const res = await runComparison(presetId);
-      setComparisonResult(res);
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Failed to run architecture comparison"
-      );
-    } finally {
-      setIsRunning(false);
-      setIsLoading(false);
-    }
-  }, []);
+    void fetchComparison(presetId);
+  };
+
+  // Changing the preset re-runs the comparison (previously done by an effect on
+  // selectedPresetId; now in the event handler that causes it).
+  const handlePresetChange = (presetId: string) => {
+    setSelectedPresetId(presetId);
+    executeComparison(presetId);
+  };
 
   useEffect(() => {
-    executeComparison(selectedPresetId);
-  }, [executeComparison, selectedPresetId]);
+    void fetchComparison(INITIAL_PRESET_ID);
+  }, [fetchComparison]);
 
   // Export results grid as CSV using shared helper
   const handleExportCsv = () => {
@@ -296,7 +314,7 @@ export default function ComparePage() {
             <select
               id="scenario-select"
               value={selectedPresetId}
-              onChange={(e) => setSelectedPresetId(e.target.value)}
+              onChange={(e) => handlePresetChange(e.target.value)}
               style={{
                 width: "100%",
                 maxWidth: 480,

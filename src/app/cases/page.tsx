@@ -61,14 +61,19 @@ function CasesTableContent() {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  // Sync inputs when URL changes externally
-  useEffect(() => {
+  // Sync inputs when URL changes externally. Adjusted during render rather than in an
+  // effect (https://react.dev/learn/you-might-not-need-an-effect#adjusting-some-state-when-a-prop-changes).
+  const [syncedSearch, setSyncedSearch] = useState(currentSearch);
+  if (syncedSearch !== currentSearch) {
+    setSyncedSearch(currentSearch);
     setSearchInput(currentSearch);
-  }, [currentSearch]);
+  }
 
-  useEffect(() => {
+  const [syncedCustomer, setSyncedCustomer] = useState(currentCustomer);
+  if (syncedCustomer !== currentCustomer) {
+    setSyncedCustomer(currentCustomer);
     setCustomerInput(currentCustomer);
-  }, [currentCustomer]);
+  }
 
   // Update URL helper
   const updateUrlParams = useCallback(
@@ -90,13 +95,16 @@ function CasesTableContent() {
     [pathname, router, searchParams]
   );
 
-  // Fetch cases from API
-  const fetchCasesData = useCallback(async () => {
-    setIsLoading(true);
-    setError(null);
-    try {
-      const companyId = activeCompany?.id || undefined;
-      const res = await getCases({
+  // A plain value (not `activeCompany?.id` inline) so the React Compiler can
+  // preserve the useCallback dependencies below.
+  const companyId = activeCompany?.id || undefined;
+
+  // Fetch cases from API. State is only updated in promise callbacks, so this can run
+  // from an effect (react-hooks/set-state-in-effect). getCases is async and never
+  // throws synchronously.
+  const fetchCasesData = useCallback(
+    () =>
+      getCases({
         companyId,
         search: currentSearch || undefined,
         status: currentStatus !== "ALL" ? (currentStatus as CaseStatus) : undefined,
@@ -109,18 +117,42 @@ function CasesTableContent() {
         sortOrder: currentSortOrder,
         page: currentPage,
         limit: 20,
-      });
+      })
+        .then((res) => {
+          setCases(res.cases);
+          setTotalCount(res.totalCount);
+          setTotalPages(res.totalPages);
+        })
+        .catch((err: unknown) =>
+          setError(err instanceof Error ? err.message : "Failed to load cases")
+        )
+        .finally(() => setIsLoading(false)),
+    [
+      companyId,
+      currentSearch,
+      currentStatus,
+      currentRisk,
+      currentOutcome,
+      currentCustomer,
+      currentFromDate,
+      currentToDate,
+      currentSortBy,
+      currentSortOrder,
+      currentPage,
+    ]
+  );
 
-      setCases(res.cases);
-      setTotalCount(res.totalCount);
-      setTotalPages(res.totalPages);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load cases");
-    } finally {
-      setIsLoading(false);
-    }
-  }, [
-    activeCompany?.id,
+  // Refresh/Retry buttons: show the loading state, then refetch.
+  const refreshCasesData = () => {
+    setIsLoading(true);
+    setError(null);
+    void fetchCasesData();
+  };
+
+  // Query changed (company, filters, sort, page): enter the loading state during
+  // render, before the effect refetches.
+  const casesQueryKey = JSON.stringify([
+    companyId,
     currentSearch,
     currentStatus,
     currentRisk,
@@ -132,9 +164,15 @@ function CasesTableContent() {
     currentSortOrder,
     currentPage,
   ]);
+  const [loadingQueryKey, setLoadingQueryKey] = useState(casesQueryKey);
+  if (loadingQueryKey !== casesQueryKey) {
+    setLoadingQueryKey(casesQueryKey);
+    setIsLoading(true);
+    setError(null);
+  }
 
   useEffect(() => {
-    fetchCasesData();
+    void fetchCasesData();
   }, [fetchCasesData]);
 
   // Sorting toggle
@@ -216,7 +254,7 @@ function CasesTableContent() {
 
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
           <button
-            onClick={fetchCasesData}
+            onClick={refreshCasesData}
             title="Refresh case table"
             aria-label="Refresh case table"
             style={{
@@ -673,7 +711,7 @@ function CasesTableContent() {
             {error}
           </p>
           <button
-            onClick={fetchCasesData}
+            onClick={refreshCasesData}
             style={{
               display: "inline-flex",
               alignItems: "center",

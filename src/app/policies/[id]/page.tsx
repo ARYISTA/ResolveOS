@@ -31,26 +31,44 @@ export default function PolicyViewerPage() {
 
   const iframeRef = useRef<HTMLIFrameElement>(null);
 
-  // Load policy record
-  const loadPolicy = useCallback(async () => {
+  // Load policy record. State is only updated in promise callbacks, so this can run from
+  // an effect (react-hooks/set-state-in-effect); getPolicy is async and never throws
+  // synchronously.
+  const loadPolicy = useCallback(
+    () =>
+      getPolicy(policyId)
+        .then((data) => {
+          if (!data) {
+            setError(`Policy with ID ${policyId} not found`);
+          } else {
+            setPolicy(data);
+          }
+        })
+        .catch((err: unknown) =>
+          setError(err instanceof Error ? err.message : "Failed to load policy")
+        )
+        .finally(() => setIsLoading(false)),
+    [policyId]
+  );
+
+  // Retry button: show the loading state, then refetch.
+  const refreshPolicy = () => {
     setIsLoading(true);
     setError(null);
-    try {
-      const data = await getPolicy(policyId);
-      if (!data) {
-        setError(`Policy with ID ${policyId} not found`);
-      } else {
-        setPolicy(data);
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load policy");
-    } finally {
-      setIsLoading(false);
-    }
-  }, [policyId]);
+    void loadPolicy();
+  };
+
+  // Policy ID changed: enter the loading state during render, before the effect refetches
+  // (https://react.dev/learn/you-might-not-need-an-effect#adjusting-some-state-when-a-prop-changes).
+  const [loadingPolicyId, setLoadingPolicyId] = useState(policyId);
+  if (loadingPolicyId !== policyId) {
+    setLoadingPolicyId(policyId);
+    setIsLoading(true);
+    setError(null);
+  }
 
   useEffect(() => {
-    loadPolicy();
+    void loadPolicy();
   }, [loadPolicy]);
 
   // Handle URL hash anchor (e.g. #page=7 from citation links)
@@ -60,27 +78,44 @@ export default function PolicyViewerPage() {
       const match = hash.match(/page=(\d+)/);
       if (match && match[1]) {
         const pageNum = parseInt(match[1], 10);
+        // Two-pass rendering: window.location is unavailable during server rendering, so
+        // the hash can only be read after hydration (https://react.dev/reference/react-dom/client/hydrateRoot#handling-different-client-and-server-content).
+        // eslint-disable-next-line react-hooks/set-state-in-effect
         setActivePage(pageNum);
       }
     }
   }, []);
 
-  // When policy loads or active page changes, select matching chunk
-  useEffect(() => {
+  // When policy loads or active page changes, select matching chunk. Adjusted during
+  // render rather than in an effect.
+  const [chunkSyncedFor, setChunkSyncedFor] = useState<{
+    policy: PolicyRecord | null;
+    page: number;
+  }>({ policy: null, page: 1 });
+  if (chunkSyncedFor.policy !== policy || chunkSyncedFor.page !== activePage) {
+    setChunkSyncedFor({ policy, page: activePage });
     if (policy && policy.chunks.length > 0) {
       const matchingChunk = policy.chunks.find((c) => c.page === activePage);
       if (matchingChunk) {
         setActiveChunkId(matchingChunk.id);
       }
     }
-  }, [policy, activePage]);
+  }
 
   // Handle clicking a chunk card: updates iframe hash to that chunk's page
   const handleSelectChunk = (chunk: PolicyChunk) => {
     setActivePage(chunk.page);
     setActiveChunkId(chunk.id);
     if (typeof window !== "undefined") {
-      window.location.hash = `page=${chunk.page}`;
+      // Updates the URL fragment and pushes a history entry, as assigning location.hash
+      // did. React Compiler forbids mutating globals (react-hooks/immutability), and Next.js
+      // integrates native pushState with its router. Nothing in the app listens for
+      // hashchange or uses :target, so the missing hashchange event is not observable.
+      // Unlike location.hash, pushState adds an entry even when the hash is unchanged.
+      const nextHash = `#page=${chunk.page}`;
+      if (window.location.hash !== nextHash) {
+        window.history.pushState(null, "", nextHash);
+      }
     }
     if (iframeRef.current && policy) {
       const activeVer =
@@ -167,7 +202,7 @@ export default function PolicyViewerPage() {
             }}
           >
             <button
-              onClick={loadPolicy}
+              onClick={refreshPolicy}
               style={{
                 display: "inline-flex",
                 alignItems: "center",

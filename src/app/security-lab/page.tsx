@@ -29,7 +29,9 @@ import type {
 } from "@/lib/schemas";
 
 export default function SecurityLabPage() {
-  const [presets, setPresets] = useState<SecurityAttackPreset[]>([]);
+  // getSecurityPresets() returns a static list, so it is read once at initialisation
+  // instead of being re-set on every load.
+  const [presets] = useState<SecurityAttackPreset[]>(getSecurityPresets);
   const [summary, setSummary] = useState<SecurityLabSummary | null>(null);
   const [activeResult, setActiveResult] =
     useState<SecurityAttackResult | null>(null);
@@ -37,25 +39,31 @@ export default function SecurityLabPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const loadLabData = useCallback(async () => {
+  // State is only updated in promise callbacks, so this can run from an effect
+  // (react-hooks/set-state-in-effect); getSecurityLabSummary is async and never throws
+  // synchronously. The effect only runs on mount, when isLoading is already true and error null.
+  const loadLabData = useCallback(
+    () =>
+      getSecurityLabSummary()
+        .then((sum) => setSummary(sum))
+        .catch((err: unknown) =>
+          setError(
+            err instanceof Error ? err.message : "Failed to load security lab"
+          )
+        )
+        .finally(() => setIsLoading(false)),
+    []
+  );
+
+  // Refresh/Retry buttons: show the loading state, then refetch.
+  const refreshLabData = () => {
     setIsLoading(true);
     setError(null);
-    try {
-      const presetList = getSecurityPresets();
-      setPresets(presetList);
-      const sum = await getSecurityLabSummary();
-      setSummary(sum);
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Failed to load security lab"
-      );
-    } finally {
-      setIsLoading(false);
-    }
-  }, []);
+    void loadLabData();
+  };
 
   useEffect(() => {
-    loadLabData();
+    void loadLabData();
   }, [loadLabData]);
 
   const handleLaunchAttack = async (presetId: string) => {
@@ -176,7 +184,7 @@ export default function SecurityLabPage() {
             {error}
           </p>
           <button
-            onClick={loadLabData}
+            onClick={refreshLabData}
             style={{
               display: "inline-flex",
               alignItems: "center",
@@ -245,7 +253,7 @@ export default function SecurityLabPage() {
         </div>
 
         <button
-          onClick={loadLabData}
+          onClick={refreshLabData}
           style={{
             display: "inline-flex",
             alignItems: "center",
