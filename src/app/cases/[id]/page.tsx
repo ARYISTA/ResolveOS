@@ -577,16 +577,23 @@ export default function CaseDetailsPage() {
     }
   }, []);
 
-  // Subscribe to WebSocket case events with reconnect & snapshot restore
+  // Subscribe to WebSocket case events with reconnect & snapshot restore.
+  // Depend on primitive fields, not the caseRecord object: every socket open reloads the
+  // snapshot into a new object, which would otherwise tear down and reopen the socket in a loop.
+  const recordId = caseRecord?.id;
+  const triggersHitl = caseRecord?.triggersHitl ?? false;
+  const failNode = caseRecord?.failNode;
+  const hitlModifiedAmount = caseRecord?.hitlModifiedAmount;
+
   useEffect(() => {
-    if (!caseRecord) return;
+    if (!recordId) return;
 
     const unsubscribe = subscribeToCaseEvents(
       caseId,
       {
-        triggersHitl: caseRecord.triggersHitl ?? false,
-        failNode: caseRecord.failNode,
-        hitlModifiedAmount: caseRecord.hitlModifiedAmount,
+        triggersHitl,
+        failNode,
+        hitlModifiedAmount,
         onStatusChange: (status) => setWsStatus(status),
         onReconnect: () => {
           loadCaseSnapshot();
@@ -600,7 +607,15 @@ export default function CaseDetailsPage() {
     return () => {
       unsubscribe();
     };
-  }, [caseRecord, caseId, handleWsEvent, loadCaseSnapshot]);
+  }, [
+    recordId,
+    triggersHitl,
+    failNode,
+    hitlModifiedAmount,
+    caseId,
+    handleWsEvent,
+    loadCaseSnapshot,
+  ]);
 
   // Compliance officer approves human review
   const handleApproveReview = async (modifiedAmount?: number) => {
