@@ -93,15 +93,15 @@ A fixture fails every test on any console error or warning, uncaught exception, 
 
 The live run used a disposable pgvector container bound to localhost, throwaway random credentials, and the existing backend jar with the demo profile. The backend repository was not modified. One journey covers UI login (`POST /api/auth/login` 200, JWT held in memory), switching to Live mode, the dashboard (`/api/metrics/summary` 200), the cases table showing a backend ticket, case detail rendering with an accepted `/ws/cases/{id}` handshake, and the review queue (`/api/escalations` 200). **It passes on both Next 14 and Next 16.**
 
-Two tests are marked `test.fail()` because they document defects that **exist on the Next 14 baseline too**. They are listed below. When a defect is fixed, Playwright flags the test so the marker can be removed.
+During the upgrade, two tests were marked `test.fail()` because they document defects that **exist on the Next 14 baseline too** (issues 1 and 2 below). Issue 1 has since been fixed and its marker removed; issue 2 is still marked. When a defect is fixed, Playwright flags the test so the marker can be removed.
 
 These results come from localhost against a demo backend. They are not evidence of production readiness.
 
 To reproduce, start the backend (demo profile) with `FRONTEND_ORIGIN=http://127.0.0.1:3100`, then run `E2E_LIVE_PASSWORD=<demo password> npm run test:e2e:live`. `E2E_API_URL` and `E2E_LIVE_USER` are optional. Each run creates tickets, so point it only at a disposable instance.
 
-## Pre-existing issues found (not fixed here: out of scope, or in another repository)
+## Pre-existing issues found (not fixed in the upgrade: out of scope, or in another repository)
 
-1. **Case detail WebSocket reconnect loop (frontend).** The subscription effect in `src/app/cases/[id]/page.tsx` depends on the `caseRecord` object. Every socket `open` calls `onReconnect` → `loadCaseSnapshot` → `setCaseRecord(newObject)`, which re-runs the effect, closes the socket and reopens it. The live run measured about 50 ticket fetches and as many socket reconnects within roughly 3 seconds, on both versions (49 on Next 16, 52 on Next 14).
+1. **Case detail WebSocket reconnect loop (frontend).** The subscription effect in `src/app/cases/[id]/page.tsx` depends on the `caseRecord` object. Every socket `open` calls `onReconnect` → `loadCaseSnapshot` → `setCaseRecord(newObject)`, which re-runs the effect, closes the socket and reopens it. The live run measured about 50 ticket fetches and as many socket reconnects within roughly 3 seconds, on both versions (49 on Next 16, 52 on Next 14). **Fixed after the upgrade:** the effect now depends only on the primitive fields it uses, and the live test sees one socket and two ticket fetches (initial load plus the snapshot on open).
 2. **Live dispute submission (frontend and backend contract).** The UI sends mock IDs (`cust-bk-01`, `txn-bk-01`), but `CreateTicketRequest` expects UUIDs. The backend answers 500 instead of 400, and the customer submit handler does not catch the rejected promise, which surfaces as an uncaught page error.
 3. **Missing WebSocket endpoints (backend).** The frontend opens `/ws/escalations` and `/ws/policies/{id}`, but the backend only registers `/ws/tenant` and `/ws/cases/*`.
 4. **WebSocket authentication (backend).** `/ws/cases/*` accepts handshakes without `access_token`, and allowed origin patterns include `*`.

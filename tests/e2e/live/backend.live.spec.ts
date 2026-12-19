@@ -150,12 +150,6 @@ test("login, Live mode, REST pages, case WebSocket handshake and review queue", 
 });
 
 test("case detail keeps one stable WebSocket connection", async ({ page, request }, testInfo) => {
-  test.fail(
-    true,
-    "Pre-existing (also on Next.js 14): the subscription effect in cases/[id]/page.tsx depends " +
-      "on the caseRecord object; each socket 'open' triggers onReconnect -> loadCaseSnapshot -> " +
-      "setCaseRecord(new object) -> effect re-run -> socket closed and reopened, looping."
-  );
   const obs = observe(page);
   try {
     const ticketId = await seedTicket(request);
