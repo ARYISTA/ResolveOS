@@ -30,7 +30,9 @@ export async function getDashboardMetrics(
     }
 
     const totalCases = cases.length;
-    const autoResolved = cases.filter((c) => c.status === "RESOLVED").length;
+    const resolved = cases.filter((c) => c.status === "RESOLVED");
+    // A RESOLVED case may have been approved by a reviewer.
+    const autoResolved = resolved.filter((c) => c.resolvedBy === "AUTOMATION").length;
     const escalated = cases.filter((c) => c.status === "ESCALATED").length;
     const rejected = cases.filter((c) => c.status === "REJECTED").length;
 
@@ -45,8 +47,8 @@ export async function getDashboardMetrics(
       {
         outcome: "ALLOW",
         label: "Resolved (allow)",
-        count: autoResolved,
-        percentage: Math.round((autoResolved / totalCases) * 100),
+        count: resolved.length,
+        percentage: Math.round((resolved.length / totalCases) * 100),
         color: "var(--success)",
       },
       {

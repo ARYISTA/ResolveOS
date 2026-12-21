@@ -38,6 +38,7 @@ export function ensureMockSeedData() {
       presetTag: "Valid",
       triggersHitl: false,
       status: "RESOLVED",
+      resolvedBy: "AUTOMATION",
       outcome: "ALLOW",
       riskLevel: "LOW",
       createdAt: "2026-10-16T10:14:00.000Z",
@@ -59,6 +60,7 @@ export function ensureMockSeedData() {
       presetTag: "Edge case",
       triggersHitl: false,
       status: "RESOLVED",
+      resolvedBy: "AUTOMATION",
       outcome: "ALLOW",
       riskLevel: "MEDIUM",
       createdAt: "2026-10-16T15:30:00.000Z",
@@ -101,6 +103,7 @@ export function ensureMockSeedData() {
       presetTag: "Edge case",
       triggersHitl: false,
       status: "RESOLVED",
+      resolvedBy: "AUTOMATION",
       outcome: "ALLOW",
       riskLevel: "LOW",
       createdAt: "2026-10-17T14:45:00.000Z",
@@ -120,6 +123,7 @@ export function ensureMockSeedData() {
       message: "Card swipe billed twice at grocery POS terminal.",
       triggersHitl: false,
       status: "RESOLVED",
+      resolvedBy: "AUTOMATION",
       outcome: "ALLOW",
       riskLevel: "LOW",
       createdAt: "2026-10-18T11:10:00.000Z",
@@ -181,6 +185,7 @@ export function ensureMockSeedData() {
       message: "ATM cash dispenser timeout. Account debited without cash disbursement.",
       triggersHitl: false,
       status: "RESOLVED",
+      resolvedBy: "AUTOMATION",
       outcome: "ALLOW",
       riskLevel: "LOW",
       createdAt: "2026-10-19T13:25:00.000Z",
@@ -219,6 +224,7 @@ export function ensureMockSeedData() {
       message: "Micro-transaction failed during QR code scan.",
       triggersHitl: false,
       status: "RESOLVED",
+      resolvedBy: "AUTOMATION",
       outcome: "ALLOW",
       riskLevel: "LOW",
       createdAt: "2026-10-20T14:15:00.000Z",
@@ -238,6 +244,7 @@ export function ensureMockSeedData() {
       message: "Bill pay debit succeeded but utility provider did not credit bill.",
       triggersHitl: false,
       status: "RESOLVED",
+      resolvedBy: "AUTOMATION",
       outcome: "ALLOW",
       riskLevel: "LOW",
       createdAt: "2026-10-21T09:40:00.000Z",
@@ -276,6 +283,7 @@ export function ensureMockSeedData() {
       message: "Mobile recharge deduction with failed telecom acknowledgment.",
       triggersHitl: false,
       status: "RESOLVED",
+      resolvedBy: "AUTOMATION",
       outcome: "ALLOW",
       riskLevel: "LOW",
       createdAt: "2026-10-21T16:20:00.000Z",
@@ -314,6 +322,7 @@ export function ensureMockSeedData() {
       message: "Fuel surcharge waiver not credited as per account terms.",
       triggersHitl: false,
       status: "RESOLVED",
+      resolvedBy: "AUTOMATION",
       outcome: "ALLOW",
       riskLevel: "LOW",
       createdAt: "2026-10-22T10:30:00.000Z",
@@ -333,6 +342,7 @@ export function ensureMockSeedData() {
       message: "E-commerce refund not routed back to original payment instrument.",
       triggersHitl: false,
       status: "RESOLVED",
+      resolvedBy: "AUTOMATION",
       outcome: "ALLOW",
       riskLevel: "LOW",
       createdAt: "2026-10-22T12:00:00.000Z",
@@ -352,6 +362,7 @@ export function ensureMockSeedData() {
       message: "Duplicate debit on contactless transit tap.",
       triggersHitl: false,
       status: "RESOLVED",
+      resolvedBy: "AUTOMATION",
       outcome: "ALLOW",
       riskLevel: "LOW",
       createdAt: "2026-10-22T13:10:00.000Z",
@@ -371,6 +382,7 @@ export function ensureMockSeedData() {
       message: "Auto-debit mandate triggered after formal cancellation notice.",
       triggersHitl: false,
       status: "RESOLVED",
+      resolvedBy: "AUTOMATION",
       outcome: "ALLOW",
       riskLevel: "MEDIUM",
       createdAt: "2026-10-22T14:20:00.000Z",
@@ -390,6 +402,7 @@ export function ensureMockSeedData() {
       message: "Failed recurring OTT subscription billed to debit card.",
       triggersHitl: false,
       status: "RESOLVED",
+      resolvedBy: "AUTOMATION",
       outcome: "ALLOW",
       riskLevel: "LOW",
       createdAt: "2026-10-22T15:05:00.000Z",
@@ -409,6 +422,7 @@ export function ensureMockSeedData() {
       message: "Dining outlet charged incorrect tip amount on final ledger.",
       triggersHitl: false,
       status: "RESOLVED",
+      resolvedBy: "AUTOMATION",
       outcome: "ALLOW",
       riskLevel: "LOW",
       createdAt: "2026-10-22T15:40:00.000Z",
@@ -428,6 +442,7 @@ export function ensureMockSeedData() {
       message: "Flight cancellation refund delayed past statutory turnaround window.",
       triggersHitl: false,
       status: "RESOLVED",
+      resolvedBy: "AUTOMATION",
       outcome: "ALLOW",
       riskLevel: "LOW",
       createdAt: "2026-10-22T16:15:00.000Z",
@@ -518,6 +533,7 @@ subscribeMockEscalations((event) => {
     if (existing) {
       existing.status = event.decision === "APPROVED" ? "RESOLVED" : "REJECTED";
       existing.outcome = event.decision === "APPROVED" ? "ALLOW" : "DENY";
+      existing.resolvedBy = "HUMAN";
       if (event.modifiedAmount !== undefined) {
         existing.approvedAmount = event.modifiedAmount;
       }
@@ -750,6 +766,7 @@ export async function resolveHumanReview(
     if (existing) {
       existing.status = decision === "APPROVED" ? "RESOLVED" : "REJECTED";
       existing.outcome = decision === "APPROVED" ? "ALLOW" : "DENY";
+      existing.resolvedBy = "HUMAN";
       if (opts.amount !== undefined) {
         existing.approvedAmount = opts.amount;
       }
