@@ -652,9 +652,11 @@ export default function ReviewDetailPage() {
                   disabled={!canReview || isSubmitting}
                   onClick={handleOpenApproveDialog}
                   style={{
-                    flex: 1,
-                    height: 38,
-                    padding: "0 16px",
+                    // Grows with its text, so that the amount is never cut off.
+                    flex: "1 0 auto",
+                    maxWidth: "100%",
+                    minHeight: 38,
+                    padding: "8px 16px",
                     borderRadius: 8,
                     background: "var(--accent)",
                     color: "var(--on-accent)",
