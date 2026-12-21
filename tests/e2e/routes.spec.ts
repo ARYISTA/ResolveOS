@@ -78,8 +78,8 @@ test.describe("dynamic routes (cold load)", () => {
   test("/reviews/[id] renders the adjudication layout", async ({ page }) => {
     const res = await page.goto("/reviews/case-bk-1007");
     expect(res?.status()).toBe(200);
-    // Structure only: the citation/PEP panel content is currently static (audit finding F-06)
-    // and must not be locked in as expected data.
+    // Structure only here. The panels show the case's own evidence since audit finding F-06
+    // was fixed; stubbed-live.spec.ts and states.spec.ts check their content.
     for (const name of [
       "Reviewer Adjudication",
       "AI Recommendation & Confidence",

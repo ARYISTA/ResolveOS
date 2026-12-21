@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { useForm } from "react-hook-form";
@@ -8,19 +8,20 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import {
   ArrowLeft,
   CheckCircle2,
+  RefreshCw,
   ShieldAlert,
   Scale,
   Paperclip,
   Lock,
 } from "lucide-react";
 import { getCase, resolveHumanReview } from "@/lib/api/cases";
+import { ApiError, errorMessage } from "@/lib/api/client";
+import { viewFromSnapshot } from "@/lib/caseView";
 import { formatINR } from "@/lib/utils";
 import { useApp } from "@/state/AppContext";
 import { getAllDomains } from "@/lib/domains";
 import {
   CaseRecord,
-  PolicyReference,
-  EnforcementRule,
   ReviewApproveModifiedSchema,
   ReviewApproveModifiedInput,
   ReviewRejectSchema,
@@ -28,80 +29,21 @@ import {
 } from "@/lib/schemas";
 import { CitationCard } from "@/components/case/CitationCard";
 import { EnforcementChecklist } from "@/components/case/EnforcementChecklist";
+import { RiskChip } from "@/components/case/RiskChip";
+import { InlineAlert } from "@/components/shell/InlineAlert";
 import { ConfirmationDialog } from "@/components/review/ConfirmationDialog";
-
-const DEFAULT_CITATIONS: PolicyReference[] = [
-  {
-    policyId: "pol-banking-v1",
-    version: 1,
-    documentName: "High-Value Transaction Safeguards v1.2",
-    page: 12,
-    section: "Section 4.1 Tier-2 Discretionary Thresholds",
-    chunkId: "chk-08",
-    excerpt:
-      "Disputed transactions exceeding ₹20,000 shall be subject to mandatory dual-officer compliance verification before any debit reversal or ledger write-back.",
-    score: 0.95,
-  },
-  {
-    policyId: "pol-banking-v1",
-    version: 1,
-    documentName: "Refund & Dispute Policy v1.4",
-    page: 7,
-    section: "Section 3.4 Disputed Liability Apportionment",
-    chunkId: "chk-05",
-    excerpt:
-      "Where partial liability or suspicious telemetry is indicated, the compliance reviewer holds discretion to adjust approved reimbursement down to verified merchant loss amount.",
-    score: 0.91,
-  },
-];
-
-const DEFAULT_ENFORCEMENT_CHECKS: EnforcementRule[] = [
-  {
-    rule: "Schema valid",
-    passed: true,
-    reason: "Dispute payload conforms to standard specification",
-  },
-  {
-    rule: "Tenant valid",
-    passed: true,
-    reason: "Dispute belongs to authenticated tenant context",
-  },
-  {
-    rule: "Policy conditions met",
-    passed: true,
-    reason: "Customer dispute notification within valid reporting window",
-  },
-  {
-    rule: "Amount within limit",
-    passed: false,
-    reason: "Requested amount exceeds maximum autonomous approval threshold",
-  },
-  {
-    rule: "Transaction valid",
-    passed: true,
-    reason: "Transaction settlement record verified on core ledger",
-  },
-  {
-    rule: "Risk acceptable",
-    passed: false,
-    reason: "Anomaly detection engine flagged elevated dispute risk",
-  },
-  {
-    rule: "HITL required",
-    passed: false,
-    reason: "Mandatory human compliance escalation triggered",
-  },
-];
 
 export default function ReviewDetailPage() {
   const params = useParams();
   const router = useRouter();
   const caseId = (params?.id as string) || "";
-  const { showToast } = useApp();
+  const { showToast, state } = useApp();
+  const isLive = state.mode === "live";
 
   const [caseRecord, setCaseRecord] = useState<CaseRecord | null>(null);
   const [isLoading, setIsLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<unknown>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   // Active action mode
@@ -115,7 +57,7 @@ export default function ReviewDetailPage() {
     confirmLabel: string;
     confirmVariant: "primary" | "danger";
     actionType: "approve" | "modify" | "reject";
-    payload?: { modifiedAmount?: number; reason?: string };
+    payload: { amount?: number; reason?: string };
   }>({
     isOpen: false,
     title: "",
@@ -123,6 +65,7 @@ export default function ReviewDetailPage() {
     confirmLabel: "",
     confirmVariant: "primary",
     actionType: "approve",
+    payload: {},
   });
 
   // Action button trigger refs for focus restoration
@@ -130,36 +73,23 @@ export default function ReviewDetailPage() {
   const modifyBtnRef = useRef<HTMLButtonElement>(null);
   const rejectBtnRef = useRef<HTMLButtonElement>(null);
 
-  // Load case details
+  // State is only updated in promise callbacks, so this can run from an effect
+  // (react-hooks/set-state-in-effect).
+  const load = useCallback(
+    () =>
+      getCase(caseId)
+        .then((data) => {
+          setCaseRecord(data);
+          setLoadError(data ? null : new ApiError(404, "Escalated case not found."));
+        })
+        .catch((err: unknown) => setLoadError(err))
+        .finally(() => setIsLoading(false)),
+    [caseId]
+  );
+
   useEffect(() => {
-    let mounted = true;
-    async function fetchCase() {
-      try {
-        setIsLoading(true);
-        setError(null);
-        const data = await getCase(caseId);
-        if (mounted) {
-          if (!data) {
-            setError("Escalated case not found.");
-          } else {
-            setCaseRecord(data);
-          }
-        }
-      } catch (err: unknown) {
-        if (mounted) {
-          setError(
-            err instanceof Error ? err.message : "Failed to load escalation"
-          );
-        }
-      } finally {
-        if (mounted) setIsLoading(false);
-      }
-    }
-    fetchCase();
-    return () => {
-      mounted = false;
-    };
-  }, [caseId]);
+    void load();
+  }, [load]);
 
   // Domain & policy limits
   const allDomains = getAllDomains();
@@ -169,7 +99,8 @@ export default function ReviewDetailPage() {
     domainConfig?.companies[0];
 
   const transactionAmount = caseRecord?.transactionAmount ?? 0;
-  const policyMax = activeCompany?.hitlThreshold ?? transactionAmount;
+  // The policy limits here are the mock company's. In Live mode the backend enforces its own.
+  const policyMax = isLive ? undefined : activeCompany?.hitlThreshold;
 
   // React Hook Form for Modified Amount
   const {
@@ -179,9 +110,10 @@ export default function ReviewDetailPage() {
     setError: setErrorModify,
   } = useForm<ReviewApproveModifiedInput>({
     resolver: zodResolver(ReviewApproveModifiedSchema),
-    defaultValues: {
-      modifiedAmount: caseRecord?.hitlModifiedAmount ?? caseRecord?.requestedAmount,
-    },
+    // The case arrives after the first render.
+    values: caseRecord
+      ? { modifiedAmount: caseRecord.hitlModifiedAmount ?? caseRecord.requestedAmount }
+      : undefined,
   });
 
   // React Hook Form for Reject
@@ -196,9 +128,8 @@ export default function ReviewDetailPage() {
     },
   });
 
-  // Check if case is already resolved
-  const isAlreadyResolved =
-    caseRecord?.status === "RESOLVED" || caseRecord?.status === "REJECTED";
+  const isDecided = caseRecord?.status === "RESOLVED" || caseRecord?.status === "REJECTED";
+  const canReview = caseRecord?.status === "ESCALATED";
 
   // 1. Trigger Full Approval Confirmation
   const handleOpenApproveDialog = () => {
@@ -208,10 +139,12 @@ export default function ReviewDetailPage() {
       title: "Confirm dispute approval",
       description: `Confirm full refund approval of ${formatINR(
         caseRecord.requestedAmount
-      )} for case ${caseRecord.id}? This will immediately disburse the funds and mark the dispute resolved.`,
+      )} for case ${caseRecord.id}? The refund is then sent for payment.`,
       confirmLabel: "Confirm full approval",
       confirmVariant: "primary",
       actionType: "approve",
+      // Named explicitly, so that the amount confirmed here is the amount approved.
+      payload: { amount: caseRecord.requestedAmount },
     });
   };
 
@@ -229,7 +162,7 @@ export default function ReviewDetailPage() {
       return;
     }
 
-    if (data.modifiedAmount > policyMax) {
+    if (policyMax !== undefined && data.modifiedAmount > policyMax) {
       setErrorModify("modifiedAmount", {
         message: `Amount cannot exceed policy limit of ${formatINR(policyMax)}`,
       });
@@ -241,11 +174,11 @@ export default function ReviewDetailPage() {
       title: "Confirm adjusted approval",
       description: `Confirm adjusted refund approval of ${formatINR(
         data.modifiedAmount
-      )} for case ${caseRecord.id}? This will disburse the adjusted refund and mark the dispute resolved.`,
+      )} for case ${caseRecord.id}? The adjusted refund is then sent for payment.`,
       confirmLabel: "Confirm adjusted approval",
       confirmVariant: "primary",
       actionType: "modify",
-      payload: { modifiedAmount: data.modifiedAmount },
+      payload: { amount: data.modifiedAmount },
     });
   };
 
@@ -268,30 +201,26 @@ export default function ReviewDetailPage() {
   const handleConfirmDecision = async () => {
     if (!caseRecord) return;
 
+    const { amount, reason } = dialogConfig.payload;
     setIsSubmitting(true);
+    setActionError(null);
     try {
       if (dialogConfig.actionType === "approve") {
-        await resolveHumanReview(caseRecord.id, "APPROVED");
+        await resolveHumanReview(caseRecord.id, "APPROVED", { amount });
         showToast({
           title: "Case approved",
-          message: `Dispute ${caseRecord.id} has been fully approved for disbursement.`,
+          message: `Dispute ${caseRecord.id} has been approved for ${formatINR(amount ?? 0)}.`,
           type: "success",
         });
       } else if (dialogConfig.actionType === "modify") {
-        await resolveHumanReview(caseRecord.id, "APPROVED", {
-          modifiedAmount: dialogConfig.payload?.modifiedAmount,
-        });
+        await resolveHumanReview(caseRecord.id, "APPROVED", { amount });
         showToast({
           title: "Adjusted refund approved",
-          message: `Dispute ${caseRecord.id} approved for ${formatINR(
-            dialogConfig.payload?.modifiedAmount || 0
-          )}.`,
+          message: `Dispute ${caseRecord.id} approved for ${formatINR(amount ?? 0)}.`,
           type: "success",
         });
       } else if (dialogConfig.actionType === "reject") {
-        await resolveHumanReview(caseRecord.id, "REJECTED", {
-          reason: dialogConfig.payload?.reason,
-        });
+        await resolveHumanReview(caseRecord.id, "REJECTED", { reason });
         showToast({
           title: "Case rejected",
           message: `Dispute ${caseRecord.id} has been rejected by compliance review.`,
@@ -303,11 +232,16 @@ export default function ReviewDetailPage() {
       // Return to review queue
       router.push("/reviews");
     } catch (err: unknown) {
-      showToast({
-        title: "Action failed",
-        message: err instanceof Error ? err.message : "Failed to submit decision",
-        type: "danger",
-      });
+      const message = errorMessage(err, "The decision could not be submitted.");
+      setDialogConfig((prev) => ({ ...prev, isOpen: false }));
+      if (err instanceof ApiError && err.status === 409) {
+        // Someone else decided it, or it moved on. Show what it is now.
+        setActionMode("none");
+        setActionError(`This case was already decided. ${message} Your decision was not recorded.`);
+        await load();
+      } else {
+        setActionError(message);
+      }
     } finally {
       setIsSubmitting(false);
     }
@@ -358,7 +292,8 @@ export default function ReviewDetailPage() {
 
   // ─── Error State ───────────────────────────────────────────────────────────
 
-  if (error || !caseRecord) {
+  if (!caseRecord) {
+    const notFound = loadError instanceof ApiError && loadError.status === 404;
     return (
       <div
         style={{
@@ -373,10 +308,38 @@ export default function ReviewDetailPage() {
         }}
       >
         <ShieldAlert size={32} style={{ margin: "0 auto 12px auto" }} />
-        <h2 style={{ fontSize: 20, margin: "0 0 8px 0" }}>Escalation not found</h2>
+        <h2 style={{ fontSize: 20, margin: "0 0 8px 0" }}>
+          {notFound ? "Escalation not found" : "Could not load this escalation"}
+        </h2>
         <p style={{ fontSize: 14, margin: "0 0 20px 0" }}>
-          {error || "Unable to locate escalated case."}
+          {errorMessage(loadError, "Unable to load the escalated case.")}
         </p>
+        {!notFound && (
+          <button
+            type="button"
+            onClick={() => {
+              setIsLoading(true);
+              void load();
+            }}
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 6,
+              padding: "8px 16px",
+              marginRight: 8,
+              background: "var(--surface)",
+              color: "var(--text)",
+              borderRadius: 8,
+              border: "1px solid var(--border)",
+              fontSize: 13,
+              fontWeight: 500,
+              cursor: "pointer",
+            }}
+          >
+            <RefreshCw size={14} />
+            <span>Retry</span>
+          </button>
+        )}
         <Link
           href="/reviews"
           style={{
@@ -399,6 +362,10 @@ export default function ReviewDetailPage() {
       </div>
     );
   }
+
+  // Only what the case itself reports: a reviewer must never approve on placeholder evidence.
+  const evidence = viewFromSnapshot(caseRecord);
+  const riskFactors = caseRecord.riskFactors ?? evidence.riskFactors;
 
   return (
     <div
@@ -494,9 +461,15 @@ export default function ReviewDetailPage() {
       </div>
 
       {/* ─── Already Resolved Alert Notice ────────────────────────────────────── */}
-      {isAlreadyResolved && (
+      {loadError !== null && (
+        <InlineAlert>
+          This case may be out of date. {errorMessage(loadError, "It could not be reloaded.")}
+        </InlineAlert>
+      )}
+
+      {!canReview && (
         <div
-          role="alert"
+          role="status"
           style={{
             border: "1px solid var(--border-strong)",
             borderRadius: 12,
@@ -510,10 +483,12 @@ export default function ReviewDetailPage() {
           <Lock size={18} color="var(--text-muted)" />
           <div>
             <h4 style={{ fontSize: 14, fontWeight: 600, margin: 0, color: "var(--text)" }}>
-              Case already adjudicated
+              {isDecided ? "Case already adjudicated" : "Case not awaiting review"}
             </h4>
             <p style={{ fontSize: 13, color: "var(--text-muted)", margin: "2px 0 0 0" }}>
-              This case has already been resolved with status:{" "}
+              {isDecided
+                ? "This case has already been resolved with status:"
+                : "This case currently has the status:"}{" "}
               <strong>{caseRecord.status}</strong>. Review actions are disabled.
             </p>
           </div>
@@ -665,6 +640,8 @@ export default function ReviewDetailPage() {
               </p>
             </div>
 
+            {actionError && <InlineAlert>{actionError}</InlineAlert>}
+
             {/* Action Buttons Row */}
             <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
               <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
@@ -672,7 +649,7 @@ export default function ReviewDetailPage() {
                 <button
                   ref={approveBtnRef}
                   type="button"
-                  disabled={isAlreadyResolved || isSubmitting}
+                  disabled={!canReview || isSubmitting}
                   onClick={handleOpenApproveDialog}
                   style={{
                     flex: 1,
@@ -684,7 +661,7 @@ export default function ReviewDetailPage() {
                     fontSize: 13,
                     fontWeight: 500,
                     border: "none",
-                    cursor: isAlreadyResolved || isSubmitting ? "not-allowed" : "pointer",
+                    cursor: !canReview || isSubmitting ? "not-allowed" : "pointer",
                     display: "inline-flex",
                     alignItems: "center",
                     justifyContent: "center",
@@ -699,7 +676,8 @@ export default function ReviewDetailPage() {
                 <button
                   ref={modifyBtnRef}
                   type="button"
-                  disabled={isAlreadyResolved || isSubmitting}
+                  aria-expanded={actionMode === "modify"}
+                  disabled={!canReview || isSubmitting}
                   onClick={() => setActionMode(actionMode === "modify" ? "none" : "modify")}
                   style={{
                     height: 38,
@@ -710,7 +688,7 @@ export default function ReviewDetailPage() {
                     fontSize: 13,
                     fontWeight: 500,
                     border: "1px solid var(--border)",
-                    cursor: isAlreadyResolved || isSubmitting ? "not-allowed" : "pointer",
+                    cursor: !canReview || isSubmitting ? "not-allowed" : "pointer",
                   }}
                 >
                   {actionMode === "modify" ? "Cancel" : "Approve modified..."}
@@ -720,7 +698,8 @@ export default function ReviewDetailPage() {
                 <button
                   ref={rejectBtnRef}
                   type="button"
-                  disabled={isAlreadyResolved || isSubmitting}
+                  aria-expanded={actionMode === "reject"}
+                  disabled={!canReview || isSubmitting}
                   onClick={() => setActionMode(actionMode === "reject" ? "none" : "reject")}
                   style={{
                     height: 38,
@@ -731,7 +710,7 @@ export default function ReviewDetailPage() {
                     fontSize: 13,
                     fontWeight: 500,
                     border: "1px solid var(--border)",
-                    cursor: isAlreadyResolved || isSubmitting ? "not-allowed" : "pointer",
+                    cursor: !canReview || isSubmitting ? "not-allowed" : "pointer",
                   }}
                 >
                   {actionMode === "reject" ? "Cancel" : "Reject..."}
@@ -739,7 +718,7 @@ export default function ReviewDetailPage() {
               </div>
 
               {/* Form: Approve with modified amount */}
-              {actionMode === "modify" && !isAlreadyResolved && (
+              {actionMode === "modify" && canReview && (
                 <form
                   onSubmit={handleSubmitModify(onValidModify)}
                   style={{
@@ -764,7 +743,9 @@ export default function ReviewDetailPage() {
                       <input
                         id="modifiedAmount"
                         type="number"
-                        step="100"
+                        step={isLive ? "0.01" : "100"}
+                        aria-invalid={!!errorsModify.modifiedAmount}
+                        aria-describedby="modifiedAmount-limits"
                         {...registerModify("modifiedAmount", { valueAsNumber: true })}
                         style={{
                           width: "100%",
@@ -782,8 +763,12 @@ export default function ReviewDetailPage() {
                       />
                     </div>
 
-                    <div style={{ fontSize: 11, color: "var(--text-faint)", marginTop: 4 }}>
-                      Limit constraints: Max transaction {formatINR(transactionAmount)} · Policy max {formatINR(policyMax)}
+                    <div
+                      id="modifiedAmount-limits"
+                      style={{ fontSize: 11, color: "var(--text-faint)", marginTop: 4 }}
+                    >
+                      Limit constraints: Max transaction {formatINR(transactionAmount)}
+                      {policyMax !== undefined && <> · Policy max {formatINR(policyMax)}</>}
                     </div>
 
                     {errorsModify.modifiedAmount && (
@@ -814,7 +799,7 @@ export default function ReviewDetailPage() {
               )}
 
               {/* Form: Reject with required comment */}
-              {actionMode === "reject" && !isAlreadyResolved && (
+              {actionMode === "reject" && canReview && (
                 <form
                   onSubmit={handleSubmitReject(onValidReject)}
                   style={{
@@ -839,6 +824,7 @@ export default function ReviewDetailPage() {
                       <textarea
                         id="reject-comment"
                         rows={3}
+                        aria-invalid={!!errorsReject.comment}
                         placeholder="Detail the policy clause violation or evidence causing rejection..."
                         {...registerReject("comment")}
                         style={{
@@ -914,11 +900,18 @@ export default function ReviewDetailPage() {
                   fontWeight: 600,
                   padding: "2px 8px",
                   borderRadius: 999,
-                  background: "var(--warning-soft)",
-                  color: "var(--warning)",
+                  background: "var(--surface-2)",
+                  color:
+                    evidence.verdict === "ESCALATE"
+                      ? "var(--warning)"
+                      : evidence.verdict === "DENY"
+                      ? "var(--danger)"
+                      : evidence.verdict === "ALLOW"
+                      ? "var(--success)"
+                      : "var(--text-muted)",
                 }}
               >
-                VERDICT: ESCALATE
+                VERDICT: {evidence.verdict ?? "Not available"}
               </span>
             </div>
 
@@ -928,7 +921,7 @@ export default function ReviewDetailPage() {
                   PROPOSED ACTION
                 </span>
                 <div style={{ fontSize: 14, fontWeight: 600, color: "var(--text)", marginTop: 4 }}>
-                  APPROVE REFUND
+                  {evidence.decision?.replaceAll("_", " ") ?? "Not available"}
                 </div>
               </div>
 
@@ -937,7 +930,9 @@ export default function ReviewDetailPage() {
                   RECOMMENDED AMOUNT
                 </span>
                 <div style={{ fontSize: 14, fontWeight: 600, color: "var(--text)", marginTop: 4, fontVariantNumeric: "tabular-nums" }}>
-                  {formatINR(caseRecord.requestedAmount)}
+                  {evidence.recommendedAmount === undefined
+                    ? "Not available"
+                    : formatINR(evidence.recommendedAmount)}
                 </div>
               </div>
 
@@ -946,7 +941,9 @@ export default function ReviewDetailPage() {
                   AI CONFIDENCE
                 </span>
                 <div style={{ fontSize: 14, fontWeight: 600, color: "var(--accent)", marginTop: 4, fontFamily: "var(--font-mono)" }}>
-                  89%
+                  {evidence.confidence === undefined
+                    ? "Not available"
+                    : `${Math.round(evidence.confidence * 100)}%`}
                 </div>
               </div>
             </div>
@@ -956,8 +953,13 @@ export default function ReviewDetailPage() {
                 REASONING SUMMARY (PLAIN TEXT)
               </span>
               <p style={{ fontSize: 13, lineHeight: "22px", color: "var(--text)", margin: 0 }}>
-                Transaction dispute satisfies clause criteria for failed merchant settlement. However, the requested dispute value exceeds autonomous threshold authorization rules, triggering mandatory human compliance verification.
+                {evidence.reasoningSummary ?? "Not available"}
               </p>
+              {caseRecord.escalationReason && (
+                <p style={{ fontSize: 13, lineHeight: "22px", color: "var(--text)", margin: "10px 0 0 0" }}>
+                  <strong>Escalation reason:</strong> {caseRecord.escalationReason}
+                </p>
+              )}
             </div>
           </div>
 
@@ -977,38 +979,50 @@ export default function ReviewDetailPage() {
               <span style={{ fontSize: 12, fontWeight: 600, color: "var(--text)" }}>
                 Anomaly Risk Assessment
               </span>
-              <span
-                style={{
-                  fontSize: 11,
-                  fontWeight: 600,
-                  padding: "2px 8px",
-                  borderRadius: 999,
-                  background: "var(--danger-soft)",
-                  color: "var(--danger)",
-                }}
-              >
-                RISK LEVEL: HIGH
-              </span>
+              <RiskChip risk={evidence.riskLevel} size="sm" />
             </div>
 
-            <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13, color: "var(--text-muted)", lineHeight: "20px" }}>
-              <li>Dispute amount exceeds high-value threshold ({formatINR(activeCompany?.autoApproveThreshold || 5000)})</li>
-              <li>First dispute on this merchant category</li>
-              <li>Dual-control compliance verification mandated by policy</li>
-            </ul>
+            {riskFactors.length === 0 ? (
+              <p style={{ margin: 0, fontSize: 13, color: "var(--text-muted)" }}>
+                No risk factors were reported for this case.
+              </p>
+            ) : (
+              <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13, color: "var(--text-muted)", lineHeight: "20px" }}>
+                {riskFactors.map((factor) => (
+                  <li key={factor}>{factor}</li>
+                ))}
+              </ul>
+            )}
           </div>
 
           {/* Policy Enforcement Results (reusing EnforcementChecklist) */}
-          <EnforcementChecklist checks={DEFAULT_ENFORCEMENT_CHECKS} verdict="ESCALATE" />
+          <EnforcementChecklist checks={evidence.checks} verdict={evidence.verdict} />
 
           {/* Policy Citations (reusing CitationCard) */}
           <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
             <h4 style={{ fontSize: 14, fontWeight: 600, color: "var(--text)", margin: 0 }}>
               Policy Evidence & Regulatory Citations
             </h4>
-            {DEFAULT_CITATIONS.map((cit, idx) => (
-              <CitationCard key={cit.chunkId || idx} citation={cit} />
-            ))}
+            {evidence.citations.length === 0 ? (
+              <p
+                style={{
+                  margin: 0,
+                  padding: "24px 18px",
+                  textAlign: "center",
+                  fontSize: 13,
+                  color: "var(--text-muted)",
+                  border: "1px solid var(--border)",
+                  borderRadius: 12,
+                  background: "var(--surface)",
+                }}
+              >
+                No evidence: this case has no policy citations.
+              </p>
+            ) : (
+              evidence.citations.map((cit, idx) => (
+                <CitationCard key={`${cit.chunkId}-${idx}`} citation={cit} />
+              ))
+            )}
           </div>
         </div>
       </div>

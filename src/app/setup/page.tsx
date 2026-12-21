@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { useForm } from "react-hook-form";
@@ -17,7 +17,11 @@ import {
 } from "lucide-react";
 import { useApp } from "@/state/AppContext";
 import { getDomain } from "@/lib/domains";
-import { subscribeToIngestion } from "@/lib/api/ws";
+import { ingestPolicy, subscribeToIngestion } from "@/lib/api/ws";
+import { errorMessage } from "@/lib/api/client";
+import { getTenantSettings, saveTenantSettings, type TenantSettings } from "@/lib/api/tenant";
+import { InlineAlert } from "@/components/shell/InlineAlert";
+import type { PolicyRecord } from "@/lib/schemas";
 import { getMockSections, getMockChunks } from "@/lib/mock/fixtures";
 import { formatINR } from "@/lib/utils";
 import {
@@ -55,29 +59,68 @@ type ThresholdsFormValues = z.output<typeof thresholdsSchema>;
 
 export default function SetupWizardPage() {
   const router = useRouter();
-  const { state, dispatch } = useApp();
+  const { state, dispatch, tenant } = useApp();
+  const isLive = state.mode === "live";
 
   // Step state (1: Company, 2: Policy upload, 3: Review and confirm)
   const [currentStep, setCurrentStep] = useState<1 | 2 | 3>(1);
 
   // Active domain config
-  const domainConfig = state.domain ? getDomain(state.domain) : null;
+  const domain = isLive ? tenant?.domain : state.domain;
+  const domainConfig = domain ? getDomain(domain) : null;
 
-  // Selected company (defaults to first company in the domain)
-  const [selectedCompanyId, setSelectedCompanyId] = useState<string>(
-    domainConfig?.companies[0]?.id || ""
+  // Live mode: the signed-in tenant is the only company, with its stored thresholds.
+  const [liveSettings, setLiveSettings] = useState<TenantSettings | null>(null);
+  const [settingsError, setSettingsError] = useState<unknown>(null);
+  const [settingsAttempt, setSettingsAttempt] = useState(0);
+  useEffect(() => {
+    if (!isLive) return;
+    getTenantSettings()
+      .then((settings) => {
+        setLiveSettings(settings);
+        setSettingsError(null);
+      })
+      .catch((err: unknown) => setSettingsError(err));
+  }, [isLive, settingsAttempt]);
+
+  const liveCompany = useMemo(
+    () =>
+      tenant && liveSettings
+        ? {
+            id: tenant.slug,
+            name: tenant.name,
+            currency: "INR" as const,
+            autoApproveThreshold: liveSettings.autoApproveLimit,
+            hitlThreshold: liveSettings.hitlTriggerLimit,
+            maxRefundPerPeriod: liveSettings.maxRefundPerCustomer,
+            samplePolicyPath: "",
+          }
+        : null,
+    [tenant, liveSettings]
+  );
+  const companies = useMemo(
+    () => (isLive ? (liveCompany ? [liveCompany] : []) : (domainConfig?.companies ?? [])),
+    [isLive, liveCompany, domainConfig]
   );
 
+  // Selected company (defaults to first company in the domain)
+  const [selectedCompanyId, setSelectedCompanyId] = useState<string>(companies[0]?.id || "");
+
   const activeCompany =
-    domainConfig?.companies.find((c) => c.id === selectedCompanyId) ||
-    domainConfig?.companies[0] ||
-    null;
+    companies.find((c) => c.id === selectedCompanyId) || companies[0] || null;
 
   // Step 2: Policy upload and ingestion state
   const [selectedFile, setSelectedFile] = useState<PolicyFileInfo | null>(null);
   const [ingestionStage, setIngestionStage] = useState<string>("Uploaded");
   const [ingestionPercent, setIngestionPercent] = useState<number>(0);
   const [isIngesting, setIsIngesting] = useState<boolean>(false);
+  const [ingestError, setIngestError] = useState<string | null>(null);
+  const [livePolicy, setLivePolicy] = useState<PolicyRecord | null>(null);
+  const ingestion = useRef<AbortController | null>(null);
+  const [activateError, setActivateError] = useState<string | null>(null);
+
+  // Abandon a running upload's progress when leaving the page.
+  useEffect(() => () => ingestion.current?.abort(), []);
 
   // Step 3: Thresholds form
   const {
@@ -104,19 +147,50 @@ export default function SetupWizardPage() {
   // If user changed domain in topbar, reset company to match. Adjusted during render
   // rather than in an effect (https://react.dev/learn/you-might-not-need-an-effect#adjusting-some-state-when-a-prop-changes);
   // the equality guard makes it settle after one extra render.
-  if (domainConfig && (!selectedCompanyId || !domainConfig.companies.some(c => c.id === selectedCompanyId))) {
-    const fallbackCompanyId = domainConfig.companies[0]?.id || "";
+  if (companies.length > 0 && (!selectedCompanyId || !companies.some(c => c.id === selectedCompanyId))) {
+    const fallbackCompanyId = companies[0]?.id || "";
     if (fallbackCompanyId !== selectedCompanyId) {
       setSelectedCompanyId(fallbackCompanyId);
     }
   }
 
   // Handle starting ingestion when a file is selected in Step 2
-  const handleSelectFile = (file: PolicyFileInfo) => {
-    setSelectedFile(file);
+  const handleSelectFile = (info: PolicyFileInfo, file?: File) => {
+    setSelectedFile(info);
     setIngestionPercent(20);
     setIngestionStage("Uploaded");
     setIsIngesting(true);
+    setIngestError(null);
+
+    if (isLive) {
+      if (!file) return;
+      ingestion.current?.abort();
+      const controller = new AbortController();
+      ingestion.current = controller;
+      ingestPolicy(
+        file.name.replace(/\.pdf$/i, ""),
+        file,
+        (event) => {
+          setIngestionStage(event.stage);
+          setIngestionPercent(event.percent);
+        },
+        controller.signal
+      )
+        .then((policy) => {
+          if (controller.signal.aborted) return;
+          setLivePolicy(policy);
+          setIngestionStage("Indexed");
+          setIngestionPercent(100);
+          setIsIngesting(false);
+        })
+        .catch((err: unknown) => {
+          if (controller.signal.aborted) return;
+          setIngestError(errorMessage(err, "The policy could not be uploaded."));
+          setIngestionPercent(0);
+          setIsIngesting(false);
+        });
+      return;
+    }
 
     const policyId = `pol-${state.domain}-${Date.now().toString(36)}`;
     const unsubscribe = subscribeToIngestion(policyId, (event) => {
@@ -135,6 +209,10 @@ export default function SetupWizardPage() {
   };
 
   const handleClearFile = () => {
+    ingestion.current?.abort();
+    ingestion.current = null;
+    setIngestError(null);
+    setLivePolicy(null);
     setSelectedFile(null);
     setIngestionPercent(0);
     setIngestionStage("Uploaded");
@@ -142,8 +220,24 @@ export default function SetupWizardPage() {
   };
 
   // Submit Step 3 and activate policy
-  const onActivatePolicy = () => {
+  const onActivatePolicy = async (values: ThresholdsFormValues) => {
     if (!activeCompany) return;
+    if (isLive) {
+      if (!liveSettings) return;
+      setActivateError(null);
+      try {
+        await saveTenantSettings({
+          ...liveSettings,
+          autoApproveLimit: values.autoApproveLimit,
+          hitlTriggerLimit: values.hitlLimit,
+        });
+      } catch (err) {
+        setActivateError(errorMessage(err, "The thresholds could not be saved."));
+        return;
+      }
+      router.push("/dashboard");
+      return;
+    }
     // Set company in AppContext
     dispatch({ type: "SET_COMPANY", companyId: activeCompany.id });
     // Navigate to dashboard
@@ -152,7 +246,58 @@ export default function SetupWizardPage() {
 
   // ─── Empty state: No domain selected ─────────────────────────────────────────
 
-  if (!domainConfig) {
+  if (isLive && !activeCompany) {
+    return (
+      <div
+        style={{
+          maxWidth: 600,
+          margin: "40px auto",
+          padding: 32,
+          background: "var(--surface)",
+          border: "1px solid var(--border)",
+          borderRadius: 12,
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "center",
+          gap: 16,
+        }}
+      >
+        {settingsError !== null ? (
+          <>
+            <InlineAlert>
+              {errorMessage(settingsError, "Your organization's settings could not be loaded.")}
+            </InlineAlert>
+            <button
+              type="button"
+              onClick={() => {
+                setSettingsError(null);
+                setSettingsAttempt((n) => n + 1);
+              }}
+              style={{
+                height: 32,
+                padding: "0 14px",
+                borderRadius: 8,
+                border: "1px solid var(--border)",
+                background: "var(--surface)",
+                color: "var(--text)",
+                fontSize: 13,
+                fontWeight: 500,
+                cursor: "pointer",
+              }}
+            >
+              Retry
+            </button>
+          </>
+        ) : (
+          <p role="status" style={{ margin: 0, fontSize: 14, color: "var(--text-muted)" }}>
+            Loading your organization…
+          </p>
+        )}
+      </div>
+    );
+  }
+
+  if (!isLive && !domainConfig) {
     return (
       <div
         style={{
@@ -224,9 +369,16 @@ export default function SetupWizardPage() {
     );
   }
 
-  // Fixtures for Step 3
-  const sections = getMockSections(state.domain);
-  const chunks = getMockChunks(state.domain);
+  // Step 3: the uploaded policy's own structure in Live mode, fixtures in Mock mode.
+  const liveChunks = livePolicy?.chunks ?? [];
+  const sections = isLive
+    ? liveChunks
+        .filter((c, i) => liveChunks.findIndex((o) => o.section === c.section) === i)
+        .map((c) => ({ section: c.section, title: "", page: c.page }))
+    : getMockSections(state.domain);
+  const chunks = isLive
+    ? liveChunks.map((c) => ({ chunkId: c.id, section: c.section, page: c.page, tokenCount: c.tokenCount }))
+    : getMockChunks(state.domain);
 
   // ─── Render Setup Wizard ───────────────────────────────────────────────────
 
@@ -257,7 +409,7 @@ export default function SetupWizardPage() {
             marginBottom: 10,
           }}
         >
-          <span>{domainConfig.name}</span>
+          <span>{domainConfig?.name ?? activeCompany?.name}</span>
           <span>·</span>
           <span>Setup wizard</span>
         </div>
@@ -327,8 +479,18 @@ export default function SetupWizardPage() {
                   cursor: item.available ? "pointer" : "not-allowed",
                   opacity: item.available ? 1 : 0.45,
                 }}
+                role="button"
+                tabIndex={item.available ? 0 : -1}
+                aria-disabled={!item.available}
+                aria-current={isActive ? "step" : undefined}
                 onClick={() => {
                   if (item.available) {
+                    setCurrentStep(item.step as 1 | 2 | 3);
+                  }
+                }}
+                onKeyDown={(e) => {
+                  if (item.available && (e.key === "Enter" || e.key === " ")) {
+                    e.preventDefault();
                     setCurrentStep(item.step as 1 | 2 | 3);
                   }
                 }}
@@ -415,7 +577,9 @@ export default function SetupWizardPage() {
                 marginTop: 4,
               }}
             >
-              Choose a sample operating company for the {domainConfig.name} domain.
+              {isLive
+                ? "Your organization, with the thresholds currently stored for it."
+                : `Choose a sample operating company for the ${domainConfig?.name} domain.`}
             </p>
           </div>
 
@@ -426,7 +590,7 @@ export default function SetupWizardPage() {
               gap: 12,
             }}
           >
-            {domainConfig.companies.map((company) => {
+            {companies.map((company) => {
               const isSelected = selectedCompanyId === company.id;
 
               return (
@@ -565,16 +729,18 @@ export default function SetupWizardPage() {
                         </div>
                       </div>
 
-                      <div
-                        style={{
-                          fontSize: 12,
-                          color: "var(--text-faint)",
-                          marginTop: 8,
-                          fontFamily: "var(--font-mono)",
-                        }}
-                      >
-                        Sample policy: {company.samplePolicyPath}
-                      </div>
+                      {company.samplePolicyPath && (
+                        <div
+                          style={{
+                            fontSize: 12,
+                            color: "var(--text-faint)",
+                            marginTop: 8,
+                            fontFamily: "var(--font-mono)",
+                          }}
+                        >
+                          Sample policy: {company.samplePolicyPath}
+                        </div>
+                      )}
                     </div>
                   </div>
 
@@ -686,10 +852,13 @@ export default function SetupWizardPage() {
             onClearFile={handleClearFile}
             samplePolicyPath={activeCompany.samplePolicyPath}
             isIngesting={isIngesting}
+            allowSample={!isLive}
           />
 
+          {ingestError && <InlineAlert>{ingestError}</InlineAlert>}
+
           {/* Ingestion Stepper — visible once file is chosen */}
-          {selectedFile && (
+          {selectedFile && !ingestError && (
             <IngestionStepper
               currentStage={ingestionStage}
               percent={ingestionPercent}
@@ -853,7 +1022,7 @@ export default function SetupWizardPage() {
                     >
                       {sec.section}
                     </span>
-                    <span style={{ color: "var(--text)" }}>{sec.title}</span>
+                    {sec.title && <span style={{ color: "var(--text)" }}>{sec.title}</span>}
                   </div>
                   <span
                     style={{
@@ -887,9 +1056,11 @@ export default function SetupWizardPage() {
               >
                 Chunk preview table ({chunks.length} chunks)
               </h3>
-              <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
-                Vector dimension 1536
-              </span>
+              {!isLive && (
+                <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
+                  Vector dimension 1536
+                </span>
+              )}
             </div>
 
             <ChunkTable chunks={chunks} />
@@ -961,7 +1132,7 @@ export default function SetupWizardPage() {
                   <input
                     id="autoApproveLimit"
                     type="number"
-                    step="500"
+                    step={isLive ? "0.01" : "500"}
                     {...register("autoApproveLimit")}
                     style={{
                       width: "100%",
@@ -1029,7 +1200,7 @@ export default function SetupWizardPage() {
                   <input
                     id="hitlLimit"
                     type="number"
-                    step="1000"
+                    step={isLive ? "0.01" : "1000"}
                     {...register("hitlLimit")}
                     style={{
                       width: "100%",
@@ -1067,6 +1238,8 @@ export default function SetupWizardPage() {
                 )}
               </div>
             </div>
+
+            {activateError && <InlineAlert>{activateError}</InlineAlert>}
 
             {/* Action Footer */}
             <div

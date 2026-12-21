@@ -1,15 +1,10 @@
 import { test, expect, type Page, type APIRequestContext } from "@playwright/test";
-import { activateMeridianBank } from "../fixtures";
 
 /**
  * Live-backend smoke tests against a running ResolvOS backend (demo profile, seeded
  * data). Session state is in memory, so each test drives one page with client-side
  * navigation. Opt-in: `npm run test:e2e:live` (see playwright.live.config.ts).
  * Each run writes tickets to the backend database: use a disposable demo instance only.
- *
- * Tests marked test.fail() document defects that pre-date the Next.js 16 upgrade
- * (identical on the Next.js 14 baseline). Playwright reports them as failures once the
- * defect is fixed, so the marker must then be removed.
  */
 const API_URL = process.env.E2E_API_URL ?? "http://localhost:8080";
 const WS_URL = API_URL.replace(/^http/, "ws");
@@ -77,11 +72,10 @@ async function loginAndGoLive(page: Page) {
   await page.getByPlaceholder("ws://localhost:8080").fill(WS_URL);
   await page.getByRole("button", { name: /save endpoints/i }).click();
 
-  const loginForm = page.locator("form").filter({ has: page.locator('input[type="password"]') });
-  await loginForm.locator('input[type="text"]').fill(USER);
-  await loginForm.locator('input[type="password"]').fill(PASSWORD!);
+  await page.locator("#login-email").fill(USER);
+  await page.locator("#login-password").fill(PASSWORD!);
   const loginResponse = page.waitForResponse((r) => r.url() === `${API_URL}/api/auth/login`);
-  await loginForm.locator('button[type="submit"]').click();
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
   expect((await loginResponse).status()).toBe(200);
   await expect(page.getByText("JWT in memory", { exact: true })).toBeVisible();
 
@@ -164,26 +158,38 @@ test("case detail keeps one stable WebSocket connection", async ({ page, request
   }
 });
 
-test("customer dispute submitted in Live mode creates a ticket", async ({ page }, testInfo) => {
-  test.fail(
-    true,
-    "Pre-existing (also on Next.js 14): the UI sends mock IDs (cust-bk-01/txn-bk-01) while " +
-      "CreateTicketRequest expects UUIDs; the backend answers 500 (not 400), and the rejected " +
-      "createCase promise is not caught by the submit handler (uncaught page error)."
-  );
+test("customer dispute submitted in Live mode creates and starts a ticket", async ({ page }, testInfo) => {
   const obs = observe(page);
   try {
-    await activateMeridianBank(page);
+    await page.goto("/");
     await loginAndGoLive(page);
     await navigate(page, "/customer");
+    await expect(page.locator('input[name="transaction"]').first()).toBeChecked();
     await page.locator("#dispute-message").fill("E2E live smoke via UI");
     const created = page.waitForResponse(
       (r) => r.url() === `${API_URL}/api/tickets` && r.request().method() === "POST"
     );
     await page.getByRole("button", { name: /submit dispute/i }).click();
-    expect((await created).status()).toBe(201);
+    const response = await created;
+    expect(response.status()).toBe(201);
+    const ticketId = (await response.json()).id as string;
+    await page.waitForURL(`**/cases/${ticketId}`);
+    expect(obs.api).toContain(`POST /api/tickets/${ticketId}/resolve -> 202`);
     expect(obs.pageErrors, "uncaught page errors").toEqual([]);
   } finally {
     await attach(testInfo, obs);
   }
+});
+
+test("the case WebSocket refuses a connection without a token", async ({ request }) => {
+  // No browser: a plain HTTP upgrade request without access_token must not be accepted.
+  const res = await request.get(`${API_URL}/ws/cases/00000000-0000-4000-8000-000000000000`, {
+    headers: { Connection: "Upgrade", Upgrade: "websocket", "Sec-WebSocket-Version": "13", "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==" },
+  });
+  expect(res.status()).toBe(401);
+});
+
+test("metrics require a token", async ({ request }) => {
+  const res = await request.get(`${API_URL}/api/metrics/summary`);
+  expect([401, 403]).toContain(res.status());
 });

@@ -1,6 +1,12 @@
-import { CheckCircle2, AlertTriangle, XCircle, Clock, RefreshCw } from "lucide-react";
-
-export type CaseStatus = "OPEN" | "PROCESSING" | "RESOLVED" | "ESCALATED" | "REJECTED";
+import {
+  CheckCircle2,
+  AlertTriangle,
+  AlertOctagon,
+  XCircle,
+  Clock,
+  RefreshCw,
+} from "lucide-react";
+import type { CaseStatus } from "@/lib/schemas";
 
 interface StatusChipProps {
   status: CaseStatus;
@@ -31,6 +37,12 @@ export function StatusChip({ status, size = "md" }: StatusChipProps) {
       color = "var(--danger)";
       label = "Rejected";
       Icon = XCircle;
+      break;
+    case "FAILED":
+      bg = "var(--danger-soft)";
+      color = "var(--danger)";
+      label = "Failed";
+      Icon = AlertOctagon;
       break;
     case "PROCESSING":
       bg = "var(--accent-soft)";

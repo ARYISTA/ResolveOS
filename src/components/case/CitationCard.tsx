@@ -1,4 +1,5 @@
-import { ExternalLink } from "lucide-react";
+import Link from "next/link";
+import { ArrowRight } from "lucide-react";
 import type { PolicyReference } from "@/lib/schemas";
 
 interface CitationCardProps {
@@ -98,7 +99,8 @@ export function CitationCard({ citation }: CitationCardProps) {
           paddingTop: 4,
         }}
       >
-        <a
+        {/* Client-side navigation: a full page load would lose the in-memory session */}
+        <Link
           href={`/policies/${citation.policyId}#page=${citation.page}`}
           style={{
             fontSize: 12,
@@ -111,8 +113,8 @@ export function CitationCard({ citation }: CitationCardProps) {
           }}
         >
           <span>View in policy</span>
-          <ExternalLink size={12} strokeWidth={1.5} />
-        </a>
+          <ArrowRight size={12} strokeWidth={1.5} />
+        </Link>
       </div>
     </div>
   );

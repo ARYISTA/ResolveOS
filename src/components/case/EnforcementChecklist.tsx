@@ -74,6 +74,19 @@ export function EnforcementChecklist({
 
       {/* Rules list */}
       <div style={{ display: "flex", flexDirection: "column" }}>
+        {checks.length === 0 && (
+          <p
+            style={{
+              margin: 0,
+              padding: "24px 18px",
+              textAlign: "center",
+              fontSize: 13,
+              color: "var(--text-muted)",
+            }}
+          >
+            No enforcement checks have been recorded for this case.
+          </p>
+        )}
         {checks.map((item, idx) => (
           <div
             key={idx}

@@ -4,8 +4,6 @@ import { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
 import {
   ClipboardList,
-  AlertCircle,
-  AlertTriangle,
   CheckCircle2,
   Clock,
   ArrowRight,
@@ -16,7 +14,8 @@ import { subscribeToEscalations } from "@/lib/api/ws";
 import { formatINR } from "@/lib/utils";
 import { useApp } from "@/state/AppContext";
 import { getAllDomains } from "@/lib/domains";
-import type { CaseRecord, Risk } from "@/lib/schemas";
+import { RiskChip } from "@/components/case/RiskChip";
+import type { CaseRecord } from "@/lib/schemas";
 
 function formatAge(isoString: string): string {
   const diffMs = Math.max(0, Date.now() - new Date(isoString).getTime());
@@ -41,44 +40,6 @@ function getSlaRemaining(
   return { text: `${mins}m ${secs}s`, isBreached: false };
 }
 
-function renderRiskChip(risk: Risk = "HIGH") {
-  const isHigh = risk === "HIGH";
-  const isMed = risk === "MEDIUM";
-
-  return (
-    <span
-      style={{
-        display: "inline-flex",
-        alignItems: "center",
-        gap: 5,
-        fontSize: 11,
-        fontWeight: 600,
-        padding: "2px 8px",
-        borderRadius: 999,
-        background: isHigh
-          ? "var(--danger-soft)"
-          : isMed
-          ? "var(--warning-soft)"
-          : "var(--success-soft)",
-        color: isHigh
-          ? "var(--danger)"
-          : isMed
-          ? "var(--warning)"
-          : "var(--success)",
-      }}
-    >
-      {isHigh ? (
-        <AlertCircle size={12} strokeWidth={2} />
-      ) : isMed ? (
-        <AlertTriangle size={12} strokeWidth={2} />
-      ) : (
-        <CheckCircle2 size={12} strokeWidth={2} />
-      )}
-      <span>{risk}</span>
-    </span>
-  );
-}
-
 export default function ReviewQueuePage() {
   const { state } = useApp();
   const allDomains = getAllDomains();
@@ -96,7 +57,10 @@ export default function ReviewQueuePage() {
   const loadEscalations = useCallback(
     () =>
       getEscalations()
-        .then((data) => setCases(data))
+        .then((data) => {
+          setCases(data);
+          setError(null);
+        })
         .catch((err: unknown) =>
           setError(
             err instanceof Error ? err.message : "Failed to load review queue"
@@ -132,9 +96,7 @@ export default function ReviewQueuePage() {
     const unsub = subscribeToEscalations((event) => {
       if (event.type === "HITL_REQUIRED") {
         // Reload list when a new escalation arrives
-        getEscalations()
-          .then((updated) => setCases(updated))
-          .catch(() => {});
+        void loadEscalations();
       } else if (event.type === "HITL_RESOLVED") {
         // Immediately remove resolved case from the queue
         setCases((prev) => prev.filter((c) => c.id !== event.caseId));
@@ -144,7 +106,7 @@ export default function ReviewQueuePage() {
     return () => {
       unsub();
     };
-  }, []);
+  }, [loadEscalations, state.mode]);
 
   // Update SLA countdown & age every second
   useEffect(() => {
@@ -570,7 +532,7 @@ export default function ReviewQueuePage() {
 
                     {/* Risk Level */}
                     <td style={{ padding: "0 16px" }}>
-                      {renderRiskChip(c.riskLevel || "HIGH")}
+                      <RiskChip risk={c.riskLevel} size="sm" />
                     </td>
 
                     {/* Escalation Reason */}
@@ -584,12 +546,10 @@ export default function ReviewQueuePage() {
                         color: "var(--text-muted)",
                       }}
                       title={
-                        c.escalationReason ||
-                        "Amount exceeds auto-approve threshold. Risk level HIGH."
+                        c.escalationReason || "Reason not available"
                       }
                     >
-                      {c.escalationReason ||
-                        "Amount exceeds auto-approve threshold. Risk level HIGH."}
+                      {c.escalationReason || "Reason not available"}
                     </td>
 
                     {/* Age */}

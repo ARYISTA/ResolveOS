@@ -1,4 +1,6 @@
-import { getMode, apiFetch } from "./client";
+import { z } from "zod";
+import { getMode, apiFetch, fetchSignedFile } from "./client";
+import { parseDto, parsePolicies, parsePolicy } from "./dto";
 import type { PolicyRecord } from "@/lib/schemas";
 
 const MOCK_POLICIES: PolicyRecord[] = [
@@ -235,17 +237,49 @@ export async function getPolicies(
   const endpoint = companyId
     ? `/api/policies?companyId=${encodeURIComponent(companyId)}`
     : "/api/policies";
-  return apiFetch<PolicyRecord[]>(endpoint);
+  return parsePolicies(await apiFetch(endpoint));
 }
 
 export async function getPolicy(
-  policyId: string
+  policyId: string,
+  version?: number
 ): Promise<PolicyRecord | null> {
   const mode = getMode();
   if (mode === "mock") {
-    const found = MOCK_POLICIES.find((p) => p.id === policyId);
-    return found || MOCK_POLICIES[0] || null;
+    return MOCK_POLICIES.find((p) => p.id === policyId) ?? null;
   }
 
-  return apiFetch<PolicyRecord>(`/api/policies/${policyId}`);
+  const query = version === undefined ? "" : `?version=${version}`;
+  return parsePolicy(await apiFetch(`/api/policies/${encodeURIComponent(policyId)}${query}`));
+}
+
+/**
+ * Live mode: the PDF of a policy version as an object URL; the caller must revoke it.
+ * It is fetched rather than framed directly because the backend's responses carry
+ * X-Frame-Options: DENY, and its signed URL stops working after five minutes.
+ */
+export async function getPolicyFileUrl(policyId: string, version: number): Promise<string> {
+  const signed = parseDto(
+    z.object({ url: z.string().startsWith("/") }),
+    await apiFetch(`/api/policies/${encodeURIComponent(policyId)}/versions/${version}/file-url`, {
+      method: "POST",
+    }),
+    "policy file"
+  );
+  return URL.createObjectURL(await fetchSignedFile(signed.url));
+}
+
+/** Live mode: uploads a new policy; progress follows on the tenant channel. */
+export async function uploadPolicy(
+  name: string,
+  file: File
+): Promise<{ policyId: string; version: number }> {
+  const body = new FormData();
+  body.set("name", name);
+  body.set("file", file);
+  return parseDto(
+    z.object({ policyId: z.string(), version: z.number() }),
+    await apiFetch("/api/policies", { method: "POST", body }),
+    "policy upload"
+  );
 }

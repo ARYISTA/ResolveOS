@@ -13,7 +13,9 @@ import {
   ExternalLink,
   Search,
 } from "lucide-react";
-import { getPolicy } from "@/lib/api/policies";
+import { getPolicy, getPolicyFileUrl } from "@/lib/api/policies";
+import { errorMessage } from "@/lib/api/client";
+import { useApp } from "@/state/AppContext";
 import { formatISTDate } from "@/lib/utils";
 import type { PolicyRecord, PolicyChunk } from "@/lib/schemas";
 
@@ -30,6 +32,13 @@ export default function PolicyViewerPage() {
   const [error, setError] = useState<string | null>(null);
 
   const iframeRef = useRef<HTMLIFrameElement>(null);
+  const isLive = useApp().state.mode === "live";
+
+  /** Live mode: the PDF as an object URL, fetched with a short-lived signed link. */
+  const [livePdf, setLivePdf] = useState<{ key: string; url?: string; error?: unknown } | null>(
+    null
+  );
+  const [pdfAttempt, setPdfAttempt] = useState(0);
 
   // Load policy record. State is only updated in promise callbacks, so this can run from
   // an effect (react-hooks/set-state-in-effect); getPolicy is async and never throws
@@ -44,9 +53,7 @@ export default function PolicyViewerPage() {
             setPolicy(data);
           }
         })
-        .catch((err: unknown) =>
-          setError(err instanceof Error ? err.message : "Failed to load policy")
-        )
+        .catch((err: unknown) => setError(errorMessage(err, "Failed to load policy")))
         .finally(() => setIsLoading(false)),
     [policyId]
   );
@@ -70,6 +77,34 @@ export default function PolicyViewerPage() {
   useEffect(() => {
     void loadPolicy();
   }, [loadPolicy]);
+
+  const activeVer = policy
+    ? (policy.versions.find((v) => v.active) ?? policy.versions[0])
+    : undefined;
+  const pdfKey = activeVer ? `${policyId}/${activeVer.version}/${pdfAttempt}` : "";
+
+  useEffect(() => {
+    if (!isLive || !activeVer) return;
+    let url: string | undefined;
+    let cancelled = false;
+    getPolicyFileUrl(policyId, activeVer.version)
+      .then((objectUrl) => {
+        url = objectUrl;
+        if (cancelled) URL.revokeObjectURL(objectUrl);
+        else setLivePdf({ key: pdfKey, url: objectUrl });
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) setLivePdf({ key: pdfKey, error: err });
+      });
+    return () => {
+      cancelled = true;
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [isLive, policyId, activeVer, pdfKey]);
+
+  const currentPdf = livePdf?.key === pdfKey ? livePdf : null;
+  /** The PDF's address without the page fragment; undefined while it is loading. */
+  const pdfBase = isLive ? currentPdf?.url : activeVer?.filePath;
 
   // Handle URL hash anchor (e.g. #page=7 from citation links)
   useEffect(() => {
@@ -117,10 +152,8 @@ export default function PolicyViewerPage() {
         window.history.pushState(null, "", nextHash);
       }
     }
-    if (iframeRef.current && policy) {
-      const activeVer =
-        policy.versions.find((v) => v.active) || policy.versions[0];
-      iframeRef.current.src = `${activeVer.filePath}#page=${chunk.page}`;
+    if (iframeRef.current && pdfBase) {
+      iframeRef.current.src = `${pdfBase}#page=${chunk.page}`;
     }
   };
 
@@ -174,7 +207,7 @@ export default function PolicyViewerPage() {
   }
 
   // ─── Error State ───────────────────────────────────────────────────────────
-  if (error || !policy) {
+  if (error || !policy || !activeVer) {
     return (
       <div style={{ maxWidth: 600, margin: "40px auto", padding: 32 }}>
         <div
@@ -192,7 +225,10 @@ export default function PolicyViewerPage() {
             Policy document unavailable
           </h2>
           <p style={{ fontSize: 14, margin: "0 0 20px 0", opacity: 0.9 }}>
-            {error || "The specified policy could not be found."}
+            {error ||
+              (policy
+                ? "This policy has no uploaded versions."
+                : "The specified policy could not be found.")}
           </p>
           <div
             style={{
@@ -244,8 +280,6 @@ export default function PolicyViewerPage() {
     );
   }
 
-  const activeVer =
-    policy.versions.find((v) => v.active) || policy.versions[0];
   const prevVer = policy.versions.find(
     (v) => v.version === activeVer.version - 1
   );
@@ -402,15 +436,17 @@ export default function PolicyViewerPage() {
             </span>
           )}
         </div>
-        <span
-          style={{
-            fontSize: 11,
-            color: "var(--text-muted)",
-            fontFamily: "var(--font-mono)",
-          }}
-        >
-          File size: {activeVer.fileSizeKb} KB
-        </span>
+        {activeVer.fileSizeKb !== undefined && (
+          <span
+            style={{
+              fontSize: 11,
+              color: "var(--text-muted)",
+              fontFamily: "var(--font-mono)",
+            }}
+          >
+            File size: {activeVer.fileSizeKb} KB
+          </span>
+        )}
       </div>
 
       {/* ─── 2-Column Split: Embedded PDF (left) & Chunks Panel (right) ──────── */}
@@ -450,8 +486,8 @@ export default function PolicyViewerPage() {
               <span>Active page: {activePage}</span>
             </div>
 
-            <a
-              href={`${activeVer.filePath}#page=${activePage}`}
+            {pdfBase && <a
+              href={`${pdfBase}#page=${activePage}`}
               target="_blank"
               rel="noopener noreferrer"
               style={{
@@ -465,12 +501,63 @@ export default function PolicyViewerPage() {
             >
               <span>Open in new tab</span>
               <ExternalLink size={12} />
-            </a>
+            </a>}
           </div>
 
           {/* Iframe or Fallback Error State */}
           <div style={{ flex: 1, position: "relative", background: "var(--bg)" }}>
-            {iframeError ? (
+            {isLive && currentPdf?.error !== undefined ? (
+              <div
+                style={{
+                  height: "100%",
+                  display: "flex",
+                  flexDirection: "column",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: 12,
+                  padding: 24,
+                  textAlign: "center",
+                }}
+              >
+                <p role="alert" style={{ fontSize: 13, color: "var(--danger)", margin: 0, maxWidth: 380 }}>
+                  The PDF could not be loaded. {errorMessage(currentPdf.error, "")}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setPdfAttempt((n) => n + 1)}
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 6,
+                    padding: "7px 14px",
+                    borderRadius: 8,
+                    background: "var(--surface)",
+                    color: "var(--text)",
+                    border: "1px solid var(--border)",
+                    cursor: "pointer",
+                    fontSize: 13,
+                    fontWeight: 500,
+                  }}
+                >
+                  <RefreshCw size={14} />
+                  <span>Retry</span>
+                </button>
+              </div>
+            ) : !pdfBase ? (
+              <div
+                role="status"
+                style={{
+                  height: "100%",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  fontSize: 13,
+                  color: "var(--text-muted)",
+                }}
+              >
+                Loading PDF…
+              </div>
+            ) : iframeError ? (
               <div
                 style={{
                   height: "100%",
@@ -501,8 +588,7 @@ export default function PolicyViewerPage() {
                     margin: "0 0 16px 0",
                   }}
                 >
-                  The PDF file could not be accessed at{" "}
-                  <code>{activeVer.filePath}</code>. You can view the extracted
+                  The PDF file could not be accessed. You can view the extracted
                   chunks on the right or upload a replacement version.
                 </p>
                 <Link
@@ -527,7 +613,7 @@ export default function PolicyViewerPage() {
             ) : (
               <iframe
                 ref={iframeRef}
-                src={`${activeVer.filePath}#page=${activePage}`}
+                src={`${pdfBase}#page=${activePage}`}
                 title={`${policy.name} PDF Preview`}
                 onError={() => setIframeError(true)}
                 style={{
@@ -645,7 +731,9 @@ export default function PolicyViewerPage() {
                   fontSize: 13,
                 }}
               >
-                No chunks match your search query.
+                {policy.chunks.length === 0
+                  ? "This version has no extracted chunks."
+                  : "No chunks match your search query."}
               </div>
             ) : (
               filteredChunks.map((chunk) => {

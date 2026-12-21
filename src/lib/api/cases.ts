@@ -1,5 +1,11 @@
 import { getMode, apiFetch } from "./client";
-import { resolveHitl, subscribeMockEscalations } from "@/lib/mock/mockEngine";
+import { parseCase, parseCasePage, parseCases } from "./dto";
+import {
+  resolveHitl,
+  retryMockNode,
+  subscribeMockEscalations,
+} from "@/lib/mock/mockEngine";
+import { MOCK_RISK_FACTORS, mockResolution } from "@/lib/mock/evidence";
 import type {
   CaseRecord,
   CreateCaseInput,
@@ -503,8 +509,8 @@ subscribeMockEscalations((event) => {
     const existing = mockCases.get(event.caseId);
     if (existing) {
       existing.status = "ESCALATED";
-      existing.escalationReason = event.reason;
-      existing.riskLevel = event.riskLevel;
+      existing.escalationReason = event.reason ?? undefined;
+      existing.riskLevel = event.riskLevel ?? undefined;
       existing.outcome = "ESCALATE";
     }
   } else if (event.type === "HITL_RESOLVED") {
@@ -542,7 +548,7 @@ export async function getEscalations(): Promise<CaseRecord[]> {
     );
   }
 
-  return apiFetch<CaseRecord[]>("/api/escalations");
+  return parseCases(await apiFetch("/api/escalations"));
 }
 
 export async function getCases(
@@ -654,7 +660,7 @@ export async function getCases(
   if (options.page) params.set("page", String(options.page));
   if (options.limit) params.set("limit", String(options.limit));
 
-  return apiFetch<CaseListResult>(`/api/tickets?${params.toString()}`);
+  return parseCasePage(await apiFetch(`/api/tickets?${params.toString()}`));
 }
 
 export async function getRecentCases(
@@ -689,10 +695,25 @@ export async function createCase(input: CreateCaseInput): Promise<CaseRecord> {
     return record;
   }
 
-  return apiFetch<CaseRecord>("/api/tickets", {
-    method: "POST",
-    body: input,
-  });
+  // Only the fields the backend uses. Names, tiers, presets and transaction amounts come
+  // from its own records, and the tenant from the access token.
+  return parseCase(
+    await apiFetch("/api/tickets", {
+      method: "POST",
+      body: {
+        customerId: input.customerId,
+        transactionId: input.transactionId,
+        requestedAmount: input.requestedAmount,
+        message: input.message,
+      },
+    })
+  );
+}
+
+/** Live mode: a new ticket is only recorded; this starts the resolution pipeline. */
+export async function startCase(caseId: string): Promise<void> {
+  if (getMode() === "mock") return;
+  await apiFetch(`/api/tickets/${encodeURIComponent(caseId)}/resolve`, { method: "POST" });
 }
 
 export async function getCase(caseId: string): Promise<CaseRecord | null> {
@@ -701,81 +722,61 @@ export async function getCase(caseId: string): Promise<CaseRecord | null> {
   if (mode === "mock") {
     ensureMockSeedData();
     const found = mockCases.get(caseId);
-    if (found) return found;
-
-    return {
-      id: caseId,
-      domain: "banking",
-      companyId: "meridian-bank",
-      customerId: "cust-bk-01",
-      customerName: "Arjun Sharma",
-      customerTier: "Standard",
-      transactionId: "txn-bk-01",
-      transactionAmount: 2500,
-      requestedAmount: 2500,
-      message: "I made a UPI payment of ₹2,500 to ShopMart on 18 Oct but the amount was debited and the transaction failed. Please refund.",
-      presetId: "bk-safe-upi",
-      presetTag: "Valid",
-      triggersHitl: false,
-      status: "PROCESSING",
-      createdAt: new Date().toISOString(),
-      traceId: `trc-${caseId.slice(-6)}`,
-    };
+    if (!found) return null;
+    return found.triggersHitl
+      ? { ...found, resolution: mockResolution(found), riskFactors: MOCK_RISK_FACTORS }
+      : found;
   }
 
-  return apiFetch<CaseRecord>(`/api/tickets/${caseId}`);
+  return parseCase(await apiFetch(`/api/tickets/${encodeURIComponent(caseId)}`));
 }
 
+/** Returns the updated case in Live mode; mock cases update through mockEngine events. */
 export async function resolveHumanReview(
   caseId: string,
   decision: "APPROVED" | "REJECTED",
-  opts?: { modifiedAmount?: number; reason?: string }
-): Promise<void> {
+  opts: { amount?: number; reason?: string } = {}
+): Promise<CaseRecord | null> {
   const mode = getMode();
 
   if (mode === "mock") {
     ensureMockSeedData();
     resolveHitl(caseId, {
       decision,
-      modifiedAmount: opts?.modifiedAmount,
-      reason: opts?.reason,
+      modifiedAmount: opts.amount,
+      reason: opts.reason,
     });
     const existing = mockCases.get(caseId);
     if (existing) {
       existing.status = decision === "APPROVED" ? "RESOLVED" : "REJECTED";
       existing.outcome = decision === "APPROVED" ? "ALLOW" : "DENY";
-      if (opts?.modifiedAmount !== undefined) {
-        existing.approvedAmount = opts.modifiedAmount;
+      if (opts.amount !== undefined) {
+        existing.approvedAmount = opts.amount;
       }
-      if (opts?.reason !== undefined) {
+      if (opts.reason !== undefined) {
         existing.rejectionReason = opts.reason;
       }
       mockCases.set(caseId, existing);
     }
-    return;
+    return null;
   }
 
-  const endpoint = decision === "APPROVED" ? "approve" : "reject";
-  await apiFetch(`/api/escalations/${caseId}/${endpoint}`, {
-    method: "POST",
-    body: opts,
-  });
+  const path = `/api/escalations/${encodeURIComponent(caseId)}`;
+  return parseCase(
+    decision === "APPROVED"
+      ? await apiFetch(`${path}/approve`, { method: "POST", body: { amount: opts.amount } })
+      : await apiFetch(`${path}/reject`, { method: "POST", body: { reason: opts.reason } })
+  );
 }
 
-export async function retryCaseNode(
-  caseId: string,
-  node: NodeName
-): Promise<void> {
-  const mode = getMode();
-
-  if (mode === "mock") {
-    const { retryMockNode } = await import("@/lib/mock/mockEngine");
+/**
+ * Retries a FAILED case. The backend continues from what was already decided: a recorded
+ * human decision is replayed and a refund reuses its idempotency key.
+ */
+export async function retryCase(caseId: string, node: NodeName): Promise<void> {
+  if (getMode() === "mock") {
     retryMockNode(caseId, node);
     return;
   }
-
-  await apiFetch(`/api/tickets/${caseId}/resolve`, {
-    method: "POST",
-    body: { node },
-  });
+  await apiFetch(`/api/tickets/${encodeURIComponent(caseId)}/retry`, { method: "POST" });
 }
