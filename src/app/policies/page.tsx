@@ -15,17 +15,11 @@ import {
 } from "lucide-react";
 import { getPolicies } from "@/lib/api/policies";
 import { formatISTDate } from "@/lib/utils";
-import { useApp } from "@/state/AppContext";
-import { getDomain } from "@/lib/domains";
+import { useActiveCompany } from "@/state/AppContext";
 import type { PolicyRecord } from "@/lib/schemas";
 
 export default function PoliciesPage() {
-  const { state } = useApp();
-  const domainConfig = getDomain(state.domain || "banking");
-  const activeCompany =
-    domainConfig?.companies.find((c) => c.id === state.companyId) ||
-    domainConfig?.companies[0] ||
-    null;
+  const activeCompany = useActiveCompany();
 
   const [policies, setPolicies] = useState<PolicyRecord[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -426,7 +420,8 @@ export default function PoliciesPage() {
                                 fontVariantNumeric: "tabular-nums",
                               }}
                             >
-                              {v.chunkCount} chunks · {v.fileSizeKb} KB
+                              {v.chunkCount} chunks
+                              {v.fileSizeKb !== undefined && ` · ${v.fileSizeKb} KB`}
                             </span>
                           </div>
                         ))}

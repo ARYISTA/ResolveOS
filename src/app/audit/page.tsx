@@ -357,8 +357,10 @@ function AuditTableContent() {
               <option value="RULE_CHECKED">RULE_CHECKED</option>
               <option value="HITL_TRIGGERED">HITL_TRIGGERED</option>
               <option value="HUMAN_APPROVED">HUMAN_APPROVED</option>
+              <option value="HUMAN_REJECTED">HUMAN_REJECTED</option>
               <option value="REFUND_EXECUTED">REFUND_EXECUTED</option>
               <option value="REFUND_FAILED">REFUND_FAILED</option>
+              <option value="REFUND_OUTCOME_UNKNOWN">REFUND_OUTCOME_UNKNOWN</option>
             </select>
           </div>
 

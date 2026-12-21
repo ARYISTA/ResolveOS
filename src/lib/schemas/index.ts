@@ -49,32 +49,38 @@ export const EnforcementRule = z.object({
 });
 export type EnforcementRule = z.infer<typeof EnforcementRule>;
 
-export const ResolutionResult = z.object({
-  caseId: z.string(),
-  decision: Decision,
-  recommendedAmount: z.number(),
-  confidence: z.number().min(0).max(1),
-  riskLevel: Risk,
-  policyReferences: z.array(PolicyReference),
-  requiresHumanReview: z.boolean(),
-  reasoningSummary: z.string(),
-  enforcement: z.array(EnforcementRule),
-  verdict: Verdict,
-  traceId: z.string(),
-});
-export type ResolutionResult = z.infer<typeof ResolutionResult>;
+/**
+ * Engine result for a case. A field is absent when the engine produced no value for it:
+ * show "Not available", never a default.
+ */
+export interface CaseResolution {
+  /** Usually a `Decision`, but shown as the backend sent it. */
+  decision?: string;
+  recommendedAmount?: number;
+  confidence?: number;
+  riskLevel?: Risk;
+  policyReferences: PolicyReference[];
+  reasoningSummary?: string;
+  enforcement: EnforcementRule[];
+  verdict?: Verdict;
+}
 
 // ─── WebSocket event schemas ──────────────────────────────────────────────────
+
+/** Per-case event counter set by the backend; absent on mock events. */
+const seq = z.number().optional();
 
 export const WsIngestionProgress = z.object({
   type: z.literal("INGESTION_PROGRESS"),
   policyId: z.string(),
   stage: z.string(),
   percent: z.number(),
+  error: z.string().nullish(),
 });
 
 export const WsNodeStarted = z.object({
   type: z.literal("NODE_STARTED"),
+  seq,
   caseId: z.string(),
   node: NodeName,
   ts: z.string(),
@@ -82,6 +88,7 @@ export const WsNodeStarted = z.object({
 
 export const WsNodeCompleted = z.object({
   type: z.literal("NODE_COMPLETED"),
+  seq,
   caseId: z.string(),
   node: NodeName,
   durationMs: z.number(),
@@ -90,6 +97,7 @@ export const WsNodeCompleted = z.object({
 
 export const WsNodeFailed = z.object({
   type: z.literal("NODE_FAILED"),
+  seq,
   caseId: z.string(),
   node: NodeName,
   error: z.string(),
@@ -97,13 +105,15 @@ export const WsNodeFailed = z.object({
 
 export const WsHitlRequired = z.object({
   type: z.literal("HITL_REQUIRED"),
+  seq,
   caseId: z.string(),
-  reason: z.string(),
-  riskLevel: Risk,
+  reason: z.string().nullish(),
+  riskLevel: Risk.nullish(),
 });
 
 export const WsHitlResolved = z.object({
   type: z.literal("HITL_RESOLVED"),
+  seq,
   caseId: z.string(),
   decision: z.enum(["APPROVED", "REJECTED"]),
   reviewer: z.string(),
@@ -113,6 +123,7 @@ export const WsHitlResolved = z.object({
 
 export const WsCaseCompleted = z.object({
   type: z.literal("CASE_COMPLETED"),
+  seq,
   caseId: z.string(),
   verdict: Verdict,
   refundRef: z.string().optional(),
@@ -121,6 +132,7 @@ export const WsCaseCompleted = z.object({
 
 export const WsAuditEvent = z.object({
   type: z.literal("AUDIT_EVENT"),
+  seq,
   caseId: z.string(),
   action: z.string(),
   actor: z.string(),
@@ -244,13 +256,38 @@ export type AppAction =
 
 // ─── Case record types ────────────────────────────────────────────────────────
 
+export type CaseStatus =
+  | "OPEN"
+  | "PROCESSING"
+  | "RESOLVED"
+  | "ESCALATED"
+  | "REJECTED"
+  /** Technical failure; not a decision on the claim. The backend allows a retry. */
+  | "FAILED";
+
+export interface CaseNodeRun {
+  node: NodeName;
+  status: "RUNNING" | "SUCCESS" | "FAILED";
+  durationMs?: number;
+  output: Record<string, unknown>;
+}
+
+export interface CaseAuditEntry {
+  id: string;
+  ts: string;
+  actor: string;
+  action: string;
+  oldState?: string;
+  newState?: string;
+}
+
 export interface CaseRecord {
   id: string;
   domain: Domain;
   companyId: string;
   customerId: string;
   customerName: string;
-  customerTier: "Standard" | "Premium" | "VIP";
+  customerTier: string;
   transactionId: string;
   transactionAmount: number;
   requestedAmount: number;
@@ -262,13 +299,22 @@ export interface CaseRecord {
   triggersHitl: boolean;
   failNode?: NodeName;
   hitlModifiedAmount?: number;
-  status: "OPEN" | "PROCESSING" | "RESOLVED" | "ESCALATED" | "REJECTED";
+  status: CaseStatus;
   createdAt: string;
   traceId: string;
   attachmentName?: string;
   escalationReason?: string;
   riskLevel?: Risk;
   outcome?: Verdict;
+  resolution?: CaseResolution;
+  riskFactors?: string[];
+  // Present on live case details only:
+  /** Sequence number of the last event already reflected in this snapshot. */
+  lastSeq?: number;
+  nodes?: CaseNodeRun[];
+  audit?: CaseAuditEntry[];
+  /** The backend's message when status is FAILED. */
+  failureMessage?: string;
 }
 
 export interface CreateCaseInput {
@@ -276,7 +322,7 @@ export interface CreateCaseInput {
   companyId: string;
   customerId: string;
   customerName: string;
-  customerTier: "Standard" | "Premium" | "VIP";
+  customerTier: string;
   transactionId: string;
   transactionAmount: number;
   requestedAmount: number;
@@ -310,7 +356,7 @@ export type ReviewRejectInput = z.infer<typeof ReviewRejectSchema>;
 export interface CaseQueryOptions {
   companyId?: string;
   domain?: Domain;
-  status?: "OPEN" | "PROCESSING" | "RESOLVED" | "ESCALATED" | "REJECTED";
+  status?: CaseStatus;
   risk?: Risk;
   outcome?: Verdict;
   search?: string;
@@ -352,7 +398,7 @@ export interface DashboardMetrics {
     count: number;
   }[];
   stageLatencies: {
-    stage: NodeName;
+    stage: string;
     label: string;
     latencyMs: number;
   }[];
@@ -364,8 +410,10 @@ export interface PolicyVersion {
   version: number;
   updatedAt: string;
   chunkCount: number;
-  filePath: string;
-  fileSizeKb: number;
+  /** Mock mode: public path of the PDF. Live mode loads it through a signed URL instead. */
+  filePath?: string;
+  /** Absent in Live mode: the backend does not report a real size. */
+  fileSizeKb?: number;
   active: boolean;
 }
 
@@ -398,8 +446,10 @@ export type AuditActionType =
   | "RULE_CHECKED"
   | "HITL_TRIGGERED"
   | "HUMAN_APPROVED"
+  | "HUMAN_REJECTED"
   | "REFUND_EXECUTED"
-  | "REFUND_FAILED";
+  | "REFUND_FAILED"
+  | "REFUND_OUTCOME_UNKNOWN";
 
 export type AuditActorType = "AI" | "System" | "Human" | "Customer";
 

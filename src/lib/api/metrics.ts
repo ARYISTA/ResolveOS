@@ -1,5 +1,6 @@
 import { getMode, apiFetch } from "./client";
 import { getAllMockCases } from "./cases";
+import { parseDashboardMetrics } from "./dto";
 import type { DashboardMetrics, NodeName } from "@/lib/schemas";
 
 export async function getDashboardMetrics(
@@ -133,8 +134,5 @@ export async function getDashboardMetrics(
     };
   }
 
-  const endpoint = companyId
-    ? `/api/metrics/summary?tenantId=${encodeURIComponent(companyId)}`
-    : "/api/metrics/summary";
-  return apiFetch<DashboardMetrics>(endpoint);
+  return parseDashboardMetrics(await apiFetch("/api/metrics/summary"));
 }

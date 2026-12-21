@@ -1,12 +1,13 @@
-import { CheckCircle2, AlertTriangle, AlertCircle } from "lucide-react";
+import { CheckCircle2, AlertTriangle, AlertCircle, CircleDashed } from "lucide-react";
 import type { Risk } from "@/lib/schemas";
 
 interface RiskChipProps {
-  risk?: Risk;
+  /** Absent until the risk has been assessed. */
+  risk: Risk | undefined;
   size?: "sm" | "md";
 }
 
-export function RiskChip({ risk = "LOW", size = "md" }: RiskChipProps) {
+export function RiskChip({ risk, size = "md" }: RiskChipProps) {
   const isHigh = risk === "HIGH";
   const isMed = risk === "MEDIUM";
 
@@ -14,16 +15,26 @@ export function RiskChip({ risk = "LOW", size = "md" }: RiskChipProps) {
     ? "var(--danger-soft)"
     : isMed
     ? "var(--warning-soft)"
-    : "var(--success-soft)";
+    : risk
+    ? "var(--success-soft)"
+    : "var(--surface-2)";
 
   const color = isHigh
     ? "var(--danger)"
     : isMed
     ? "var(--warning)"
-    : "var(--success)";
+    : risk
+    ? "var(--success)"
+    : "var(--text-muted)";
 
-  const label = isHigh ? "High" : isMed ? "Medium" : "Low";
-  const Icon = isHigh ? AlertCircle : isMed ? AlertTriangle : CheckCircle2;
+  const label = isHigh ? "High" : isMed ? "Medium" : risk ? "Low" : "Not available";
+  const Icon = isHigh
+    ? AlertCircle
+    : isMed
+    ? AlertTriangle
+    : risk
+    ? CheckCircle2
+    : CircleDashed;
 
   const height = size === "sm" ? 20 : 24;
   const fontSize = size === "sm" ? 11 : 12;

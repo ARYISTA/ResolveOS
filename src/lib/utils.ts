@@ -12,8 +12,22 @@ const inrFormatter = new Intl.NumberFormat("en-IN", {
   maximumFractionDigits: 0,
 });
 
+const inrPaiseFormatter = new Intl.NumberFormat("en-IN", {
+  style: "currency",
+  currency: "INR",
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+
+/** Whole rupees without decimals; paise are shown when present, never rounded away. */
 export function formatINR(amount: number): string {
-  return inrFormatter.format(amount);
+  return (Number.isInteger(amount) ? inrFormatter : inrPaiseFormatter).format(amount);
+}
+
+/** A latency of 0 means that nothing was measured. */
+export function formatLatency(ms: number, unit: "ms" | "s" = "ms"): string {
+  if (!(ms > 0)) return "No data";
+  return unit === "s" ? `${(ms / 1000).toFixed(1)}s` : `${ms} ms`;
 }
 
 const istDateFormatter = new Intl.DateTimeFormat("en-IN", {

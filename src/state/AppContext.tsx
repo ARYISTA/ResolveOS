@@ -6,12 +6,31 @@ import React, {
   useReducer,
   useState,
   useEffect,
+  useLayoutEffect,
   useCallback,
+  useSyncExternalStore,
 } from "react";
 import Link from "next/link";
-import { X, AlertTriangle, CheckCircle2, Info, ArrowRight } from "lucide-react";
+import {
+  X,
+  AlertTriangle,
+  CheckCircle2,
+  Info,
+  ArrowRight,
+  LogIn,
+  XCircle,
+} from "lucide-react";
 import type { AppState, AppAction } from "@/lib/schemas";
-import { configureClient, login, onAuthExpired } from "@/lib/api/client";
+import {
+  configureClient,
+  errorMessage,
+  getSession,
+  login,
+  subscribeSession,
+  type Session,
+} from "@/lib/api/client";
+import { getTenant, type TenantInfo } from "@/lib/api/tenant";
+import { getDomain } from "@/lib/domains";
 import { configureWs, subscribeToEscalations } from "@/lib/api/ws";
 import { getEscalations } from "@/lib/api/cases";
 
@@ -71,6 +90,9 @@ interface AppContextValue {
   state: AppState;
   dispatch: React.Dispatch<AppAction>;
   toggleTheme: () => void;
+  session: Session;
+  /** Live mode: the signed-in user's tenant, once loaded. */
+  tenant: TenantInfo | null;
   escalationCount: number;
   toasts: ToastItem[];
   showToast: (toast: Omit<ToastItem, "id">) => string;
@@ -83,7 +105,18 @@ const AppContext = createContext<AppContextValue | null>(null);
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
   const [state, dispatch] = useReducer(appReducer, initialState);
-  const [escalationCount, setEscalationCount] = useState(0);
+  // IDs rather than a counter: an event that also arrives in a reloaded list, or twice,
+  // must not be counted twice.
+  const [escalationIds, setEscalationIds] = useState<ReadonlySet<string>>(new Set());
+  const session = useSyncExternalStore(subscribeSession, getSession, getSession);
+  const isLive = state.mode === "live";
+
+  // Point the API modules at the selected data source. A layout effect, because it must run
+  // before the passive effects of the pages below, which start loading data.
+  useLayoutEffect(() => {
+    configureWs(state.wsUrl);
+    configureClient(state.mode, state.apiBaseUrl);
+  }, [state.mode, state.apiBaseUrl, state.wsUrl]);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
   // Sync theme class on <html> element
@@ -132,83 +165,107 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [dismissToast]
   );
 
-  // Initial load of open escalations count
+  // Open escalations: initial load, live events, and a reload on every live (re)connection.
+  const canLoad = !isLive || session.status === "active";
   useEffect(() => {
+    if (!canLoad) return;
     let mounted = true;
-    getEscalations()
-      .then((cases) => {
-        if (mounted) {
-          setEscalationCount(cases.length);
+    const load = () =>
+      getEscalations()
+        .then((cases) => {
+          if (mounted) setEscalationIds(new Set(cases.map((c) => c.id)));
+        })
+        // The badge is secondary: not every role may list escalations, and the review
+        // queue reports its own errors.
+        .catch(() => {
+          if (mounted) setEscalationIds(new Set());
+        });
+
+    void load();
+    const unsubscribe = subscribeToEscalations(
+      (event) => {
+        if (event.type === "HITL_REQUIRED") {
+          setEscalationIds((prev) => new Set(prev).add(event.caseId));
+
+          // Persistent toast per PRD & design.md section 6
+          showToast({
+            title: "New human review escalation",
+            message: event.reason
+              ? `Case ${event.caseId} escalated: ${event.reason}`
+              : `Case ${event.caseId} was escalated.`,
+            type: "warning",
+            persistent: true,
+            actionUrl: `/reviews/${event.caseId}`,
+            actionLabel: "Review case",
+          });
+        } else if (event.type === "HITL_RESOLVED") {
+          setEscalationIds((prev) => {
+            const next = new Set(prev);
+            next.delete(event.caseId);
+            return next;
+          });
         }
-      })
-      .catch(() => {});
+      },
+      () => void load()
+    );
 
     return () => {
       mounted = false;
-    };
-  }, [state.mode, state.domain]);
-
-  // Live WebSocket subscription to global escalation events
-  useEffect(() => {
-    const unsubscribe = subscribeToEscalations((event) => {
-      if (event.type === "HITL_REQUIRED") {
-        setEscalationCount((prev) => prev + 1);
-
-        // Persistent toast per PRD & design.md section 6
-        showToast({
-          title: "New human review escalation",
-          message: `Case ${event.caseId} escalated: ${event.reason}`,
-          type: "warning",
-          persistent: true,
-          actionUrl: `/reviews/${event.caseId}`,
-          actionLabel: "Review case",
-        });
-      } else if (event.type === "HITL_RESOLVED") {
-        setEscalationCount((prev) => Math.max(0, prev - 1));
-      }
-    });
-
-    return () => {
       unsubscribe();
     };
-  }, [showToast]);
+  }, [canLoad, state.mode, state.apiBaseUrl, state.wsUrl, session.key, showToast]);
 
-  // Keep HTTP client and WebSocket URLs synchronized with state
+  // Live mode: the tenant comes from the access token, not from the company picker.
+  const [loadedTenant, setLoadedTenant] = useState<{ key: number; info: TenantInfo } | null>(null);
+  const tenant = isLive && loadedTenant?.key === session.key ? loadedTenant.info : null;
   useEffect(() => {
-    configureClient(state.mode, state.apiBaseUrl);
-    configureWs(state.wsUrl);
-  }, [state.mode, state.apiBaseUrl, state.wsUrl]);
+    if (!isLive || session.status !== "active") return;
+    let mounted = true;
+    getTenant()
+      .then((info) => {
+        if (mounted) setLoadedTenant({ key: session.key, info });
+      })
+      .catch((err: unknown) => {
+        if (mounted) {
+          showToast({
+            title: "Could not load your company",
+            message: errorMessage(err, "The company details are not available."),
+            type: "danger",
+          });
+        }
+      });
+    return () => {
+      mounted = false;
+    };
+  }, [isLive, session.status, session.key, showToast]);
 
-  // In-memory authentication re-login dialog state (PRD Section 11 & Task)
-  const [reloginOpen, setReloginOpen] = useState(false);
-  const [reloginUser, setReloginUser] = useState("admin");
+  // Sign-in dialog: opens by itself when a session expires, or from the sign-in banner.
+  const [signInRequested, setSignInRequested] = useState(false);
+  const isExpired = session.status === "expired";
+  const signInOpen = isLive && session.status !== "active" && (isExpired || signInRequested);
+  const [reloginUser, setReloginUser] = useState<string | null>(null);
   const [reloginPass, setReloginPass] = useState("");
   const [reloginLoading, setReloginLoading] = useState(false);
   const [reloginError, setReloginError] = useState<string | null>(null);
+  const signInUser = reloginUser ?? session.user ?? "";
 
-  useEffect(() => {
-    const unsub = onAuthExpired(() => {
-      setReloginOpen(true);
-      setReloginError("Your session token has expired. Please re-authenticate.");
-    });
-    return unsub;
-  }, []);
+  const closeSignIn = () => {
+    setSignInRequested(false);
+    setReloginUser(null);
+    setReloginPass("");
+    setReloginError(null);
+  };
 
   const handleRelogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setReloginLoading(true);
     setReloginError(null);
     try {
-      await login(reloginUser, reloginPass);
-      setReloginOpen(false);
-      setReloginPass("");
-      showToast({
-        title: "Session restored",
-        message: "Successfully re-authenticated with backend.",
-        type: "success",
-      });
+      await login(signInUser.trim(), reloginPass);
+      closeSignIn();
+      showToast({ title: "Signed in", type: "success" });
     } catch (err) {
-      setReloginError(err instanceof Error ? err.message : "Authentication failed");
+      setReloginError(errorMessage(err, "Sign-in failed"));
     } finally {
       setReloginLoading(false);
     }
@@ -220,14 +277,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         state,
         dispatch,
         toggleTheme,
-        escalationCount,
+        session,
+        tenant,
+        escalationCount: canLoad ? escalationIds.size : 0,
         toasts,
         showToast,
         dismissToast,
       }}
     >
       {/* ─── Offline / Backend Unreachable Fallback Banner (PRD 11) ────────── */}
-      {state.fallbackActive && (
+      {state.fallbackActive && !isLive && (
         <aside
           role="status"
           aria-live="polite"
@@ -281,10 +340,56 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         </aside>
       )}
 
-      {children}
+      {/* ─── Live mode without a session ──────────────────────────────────── */}
+      {isLive && session.status === "signed-out" && (
+        <aside
+          role="status"
+          aria-label="Sign-in status"
+          style={{
+            background: "var(--warning-soft)",
+            borderBottom: "1px solid var(--warning)",
+            padding: "8px 24px",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 12,
+            fontSize: 13,
+            color: "var(--text)",
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <LogIn size={16} color="var(--warning)" />
+            <span>
+              <strong>Signed out.</strong> Live mode needs a sign-in to load data.
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setSignInRequested(true)}
+            style={{
+              height: 28,
+              padding: "0 12px",
+              borderRadius: 6,
+              border: "1px solid var(--border)",
+              background: "var(--surface)",
+              color: "var(--text)",
+              fontSize: 12,
+              fontWeight: 500,
+              cursor: "pointer",
+            }}
+          >
+            Sign in
+          </button>
+        </aside>
+      )}
+
+      {/* inert keeps focus inside the modal sign-in dialog */}
+      <div style={{ display: "contents" }} inert={signInOpen}>
+        {children}
+      </div>
 
       {/* ─── Non-disruptive Re-login Dialog (PRD Section 11) ───────────────── */}
-      {reloginOpen && (
+      {signInOpen && (
         <div
           role="dialog"
           aria-modal="true"
@@ -316,7 +421,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               Authentication required
             </h3>
             <p style={{ fontSize: 13, color: "var(--text-muted)", margin: "0 0 16px 0", lineHeight: 1.5 }}>
-              Your live session token has expired. Enter your credentials to continue without losing your current screen state.
+              {isExpired
+                ? "Your session has expired. Sign in again to continue; this screen stays as it is."
+                : "Sign in with your backend account to load live data."}
             </p>
 
             {reloginError && (
@@ -338,12 +445,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
             <form onSubmit={handleRelogin} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
               <div>
-                <label style={{ display: "block", fontSize: 12, fontWeight: 500, marginBottom: 4 }}>
-                  Username
+                <label
+                  htmlFor="relogin-email"
+                  style={{ display: "block", fontSize: 12, fontWeight: 500, marginBottom: 4 }}
+                >
+                  Email
                 </label>
                 <input
-                  type="text"
-                  value={reloginUser}
+                  id="relogin-email"
+                  type="email"
+                  autoComplete="username"
+                  value={signInUser}
                   onChange={(e) => setReloginUser(e.target.value)}
                   required
                   style={{
@@ -360,11 +472,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               </div>
 
               <div>
-                <label style={{ display: "block", fontSize: 12, fontWeight: 500, marginBottom: 4 }}>
+                <label
+                  htmlFor="relogin-password"
+                  style={{ display: "block", fontSize: 12, fontWeight: 500, marginBottom: 4 }}
+                >
                   Password
                 </label>
                 <input
+                  id="relogin-password"
                   type="password"
+                  autoComplete="current-password"
                   value={reloginPass}
                   onChange={(e) => setReloginPass(e.target.value)}
                   placeholder="••••••••"
@@ -387,7 +504,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                 <button
                   type="button"
                   onClick={() => {
-                    setReloginOpen(false);
+                    closeSignIn();
+                    if (!isExpired) return;
                     dispatch({ type: "SET_MODE", mode: "mock" });
                     showToast({
                       title: "Switched to Mock",
@@ -406,7 +524,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                     cursor: "pointer",
                   }}
                 >
-                  Switch to Mock
+                  {isExpired ? "Switch to Mock" : "Cancel"}
                 </button>
                 <button
                   type="submit"
@@ -450,6 +568,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         {toasts.map((t) => {
           const isWarning = t.type === "warning";
           const isSuccess = t.type === "success";
+          const isDanger = t.type === "danger";
 
           return (
             <div
@@ -462,6 +581,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                   ? "1px solid var(--warning)"
                   : isSuccess
                   ? "1px solid var(--success)"
+                  : isDanger
+                  ? "1px solid var(--danger)"
                   : "1px solid var(--border)",
                 borderRadius: 12,
                 padding: "14px 16px",
@@ -493,6 +614,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                       strokeWidth={2}
                       color="var(--success)"
                     />
+                  ) : isDanger ? (
+                    <XCircle size={16} strokeWidth={2} color="var(--danger)" />
                   ) : (
                     <Info size={16} strokeWidth={1.5} color="var(--accent)" />
                   )}
@@ -574,4 +697,15 @@ export function useApp(): AppContextValue {
   const ctx = useContext(AppContext);
   if (!ctx) throw new Error("useApp must be used within AppProvider");
   return ctx;
+}
+
+/**
+ * The company whose data is shown. Mock mode: the one picked in the UI, or the domain's
+ * first. Live mode: the signed-in user's tenant, null until it has loaded.
+ */
+export function useActiveCompany(): { id: string; name: string } | null {
+  const { state, tenant } = useApp();
+  if (state.mode === "live") return tenant && { id: tenant.slug, name: tenant.name };
+  const companies = getDomain(state.domain || "banking")?.companies ?? [];
+  return companies.find((c) => c.id === state.companyId) ?? companies[0] ?? null;
 }

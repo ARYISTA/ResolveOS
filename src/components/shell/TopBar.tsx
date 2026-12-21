@@ -13,9 +13,10 @@ const ROLES = [
 ] as const;
 
 export function TopBar() {
-  const { state, dispatch, toggleTheme, escalationCount } = useApp();
+  const { state, dispatch, toggleTheme, escalationCount, tenant } = useApp();
   const allDomains = getAllDomains();
-  const activeDomain = allDomains.find((d) => d.id === state.domain);
+  const domainId = state.mode === "live" ? tenant?.domain : state.domain;
+  const activeDomain = allDomains.find((d) => d.id === domainId);
 
   return (
     <header
@@ -63,8 +64,13 @@ export function TopBar() {
       {/* Spacer */}
       <div style={{ flex: 1 }} />
 
-      {/* Company switcher — only when domain is set */}
-      {activeDomain && (
+      {/* Company switcher — only when domain is set. In Live mode the company is fixed by
+          the signed-in user's tenant. */}
+      {state.mode === "live" ? (
+        tenant && (
+          <span style={{ fontSize: 13, color: "var(--text)" }}>{tenant.name}</span>
+        )
+      ) : activeDomain && (
         <select
           aria-label="Company"
           value={state.companyId ?? ""}

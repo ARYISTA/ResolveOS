@@ -18,33 +18,31 @@ import {
   AlertCircle,
   ExternalLink,
 } from "lucide-react";
+import { ApiError, errorMessage } from "@/lib/api/client";
 import { getDashboardMetrics } from "@/lib/api/metrics";
 import { getRecentCases, getEscalations } from "@/lib/api/cases";
-import { formatINR, formatISTDate } from "@/lib/utils";
-import { useApp } from "@/state/AppContext";
-import { getDomain } from "@/lib/domains";
+import { formatINR, formatISTDate, formatLatency } from "@/lib/utils";
+import { useApp, useActiveCompany } from "@/state/AppContext";
 import { StatusChip } from "@/components/case/StatusChip";
 import { RiskChip } from "@/components/case/RiskChip";
 import type { DashboardMetrics, CaseRecord } from "@/lib/schemas";
 
 export default function DashboardPage() {
   const router = useRouter();
-  const { state } = useApp();
-  const domainConfig = getDomain(state.domain || "banking");
-  const activeCompany =
-    domainConfig?.companies.find((c) => c.id === state.companyId) ||
-    domainConfig?.companies[0] ||
-    null;
+  const { state, tenant } = useApp();
+  const activeCompany = useActiveCompany();
 
   const [metrics, setMetrics] = useState<DashboardMetrics | null>(null);
   const [recentCases, setRecentCases] = useState<CaseRecord[]>([]);
-  const [pendingEscalations, setPendingEscalations] = useState<CaseRecord[]>([]);
+  // null: this account's role may not list escalations
+  const [pendingEscalations, setPendingEscalations] = useState<CaseRecord[] | null>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   // A plain value (not `activeCompany?.id` inline) so the React Compiler can
   // preserve the useCallback dependencies below.
-  const companyId = activeCompany?.id || undefined;
+  // Live mode: the backend scopes every response to the signed-in user's tenant.
+  const companyId = state.mode === "live" ? undefined : activeCompany?.id;
 
   // State is only updated in promise callbacks, so this can run from an effect
   // (react-hooks/set-state-in-effect). The loaders are async and never throw synchronously.
@@ -53,25 +51,33 @@ export default function DashboardPage() {
       Promise.all([
         getDashboardMetrics(companyId),
         getRecentCases(companyId, 10),
-        getEscalations(),
+        getEscalations().catch((err: unknown) => {
+          // Support agents may see the dashboard but not the review queue.
+          if (err instanceof ApiError && err.status === 403) return null;
+          throw err;
+        }),
       ])
         .then(([metricsData, recentData, escalationsData]) => {
           setMetrics(metricsData);
           setRecentCases(recentData);
           // Filter escalations for active company if set, up to 5
           const filteredEscalations = companyId
-            ? escalationsData.filter((e) => e.companyId === companyId)
+            ? escalationsData?.filter((e) => e.companyId === companyId)
             : escalationsData;
-          setPendingEscalations(filteredEscalations.slice(0, 5));
+          setPendingEscalations(filteredEscalations?.slice(0, 5) ?? null);
         })
         .catch((err: unknown) =>
-          setError(
-            err instanceof Error ? err.message : "Failed to load dashboard metrics"
-          )
+          setError(errorMessage(err, "Failed to load dashboard metrics"))
         )
         .finally(() => setIsLoading(false)),
     [companyId]
   );
+
+  const retry = () => {
+    setIsLoading(true);
+    setError(null);
+    void loadDashboardData();
+  };
 
   // Company changed: enter the loading state during render, before the effect refetches
   // (https://react.dev/learn/you-might-not-need-an-effect#adjusting-some-state-when-a-prop-changes).
@@ -213,7 +219,7 @@ export default function DashboardPage() {
             {error}
           </p>
           <button
-            onClick={loadDashboardData}
+            onClick={retry}
             style={{
               display: "inline-flex",
               alignItems: "center",
@@ -392,7 +398,7 @@ export default function DashboardPage() {
             <span>Autonomous multi-agent resolution performance metrics</span>
             <span>·</span>
             <span style={{ textTransform: "capitalize" }}>
-              Domain: {state.domain || "Banking"}
+              Domain: {state.mode === "live" ? tenant?.domain : state.domain || "Banking"}
             </span>
           </p>
         </div>
@@ -686,7 +692,7 @@ export default function DashboardPage() {
               fontVariantNumeric: "tabular-nums",
             }}
           >
-            {(metrics.avgResolutionTimeMs / 1000).toFixed(1)}s
+            {formatLatency(metrics.avgResolutionTimeMs, "s")}
           </div>
         </div>
       </div>
@@ -782,6 +788,9 @@ export default function DashboardPage() {
               Average latency per pipeline stage
             </h2>
             <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              {metrics.stageLatencies.length === 0 && (
+                <p style={{ fontSize: 13, color: "var(--text-muted)", margin: 0 }}>No data</p>
+              )}
               {metrics.stageLatencies.map((stage) => {
                 const percent = Math.round(
                   (stage.latencyMs / maxLatency) * 100
@@ -806,7 +815,7 @@ export default function DashboardPage() {
                           fontVariantNumeric: "tabular-nums",
                         }}
                       >
-                        {stage.latencyMs} ms
+                        {formatLatency(stage.latencyMs)}
                       </span>
                     </div>
                     <div
@@ -1240,7 +1249,7 @@ export default function DashboardPage() {
                 >
                   Pending escalations
                 </h2>
-                {pendingEscalations.length > 0 && (
+                {pendingEscalations && pendingEscalations.length > 0 && (
                   <span
                     style={{
                       fontSize: 11,
@@ -1283,7 +1292,19 @@ export default function DashboardPage() {
           </div>
 
           <div style={{ flex: 1, padding: 12 }}>
-            {pendingEscalations.length === 0 ? (
+            {pendingEscalations === null ? (
+              <p
+                style={{
+                  margin: 0,
+                  padding: "40px 16px",
+                  textAlign: "center",
+                  color: "var(--text-muted)",
+                  fontSize: 13,
+                }}
+              >
+                Your account does not have access to the review queue.
+              </p>
+            ) : pendingEscalations.length === 0 ? (
               <div
                 style={{
                   padding: "40px 16px",
@@ -1350,7 +1371,7 @@ export default function DashboardPage() {
                         >
                           {esc.id}
                         </span>
-                        <RiskChip risk={esc.riskLevel || "HIGH"} size="sm" />
+                        <RiskChip risk={esc.riskLevel} size="sm" />
                       </div>
                       <span
                         style={{
@@ -1391,7 +1412,7 @@ export default function DashboardPage() {
                           maxWidth: 240,
                         }}
                       >
-                        {esc.escalationReason || "Threshold limit exceeded"}
+                        {esc.escalationReason || "Reason not available"}
                       </span>
                       <span
                         style={{

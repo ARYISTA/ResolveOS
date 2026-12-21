@@ -2,66 +2,76 @@
 
 import { useState } from "react";
 import {
+  AlertOctagon,
   CheckCircle2,
   AlertTriangle,
   XCircle,
   ShieldCheck,
   UserCheck,
 } from "lucide-react";
-import type { Decision, Risk, Verdict } from "@/lib/schemas";
+import type { Risk, Verdict } from "@/lib/schemas";
+import type { CaseView } from "@/lib/caseView";
+import { RiskChip } from "@/components/case/RiskChip";
 import { formatINR } from "@/lib/utils";
 
+/** Every value is absent until the backend reports it, and is then shown as "Not available". */
 interface DecisionPanelProps {
+  phase: CaseView["phase"];
   verdict?: Verdict;
-  decision?: Decision;
+  decision?: string;
+  requestedAmount: number;
   recommendedAmount?: number;
   approvedAmount?: number;
   rejectionReason?: string;
+  /** The backend's message when processing failed. */
+  failureMessage?: string;
   defaultModifiedAmount?: number;
   confidence?: number;
   riskLevel?: Risk;
   reasoningSummary?: string;
-  isEscalated?: boolean;
   hitlResolved?: boolean;
-  onApproveReview?: (modifiedAmount?: number) => void;
-  onRejectReview?: (reason?: string) => void;
+  onApproveReview: (amount?: number) => void;
+  onRejectReview: (reason: string) => void;
   isReviewing?: boolean;
 }
 
+/** The backend refuses shorter rejection comments. */
+const MIN_REASON_LENGTH = 10;
+
 export function DecisionPanel({
+  phase,
   verdict,
-  decision = "APPROVE_REFUND",
+  decision,
+  requestedAmount,
   recommendedAmount,
   approvedAmount,
   rejectionReason,
+  failureMessage,
   defaultModifiedAmount,
-  confidence = 0.89,
-  riskLevel = "LOW",
+  confidence,
+  riskLevel,
   reasoningSummary,
-  isEscalated = false,
   hitlResolved = false,
   onApproveReview,
   onRejectReview,
   isReviewing = false,
 }: DecisionPanelProps) {
-  const isAllow = verdict === "ALLOW";
-  const isDeny = verdict === "DENY";
-  const isEscalate = verdict === "ESCALATE" || isEscalated;
+  const isFailed = phase === "failed";
+  const isWaiting = phase === "waiting-for-review";
+  const isAllow = !isFailed && verdict === "ALLOW";
+  const isDeny = !isFailed && verdict === "DENY";
+  const isEscalate = !isFailed && (verdict === "ESCALATE" || isWaiting);
 
   // Local state for reviewer modified amount and rejection reason
   const [modAmount, setModAmount] = useState<string>(
     defaultModifiedAmount ? String(defaultModifiedAmount) : ""
   );
-  const [rejectReason, setRejectReason] = useState<string>(
-    "Claimed amount exceeds verified merchant gateway loss records."
-  );
+  const [rejectReason, setRejectReason] = useState<string>("");
   const [showAdjustInput, setShowAdjustInput] = useState(false);
   const [showRejectInput, setShowRejectInput] = useState(false);
 
   const hasModifiedAmount =
-    approvedAmount !== undefined &&
-    recommendedAmount !== undefined &&
-    approvedAmount !== recommendedAmount;
+    approvedAmount !== undefined && approvedAmount !== requestedAmount;
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
@@ -73,7 +83,7 @@ export function DecisionPanel({
           padding: "16px 20px",
           background: isAllow
             ? "var(--success-soft)"
-            : isDeny
+            : isDeny || isFailed
             ? "var(--danger-soft)"
             : isEscalate
             ? "var(--warning-soft)"
@@ -89,6 +99,8 @@ export function DecisionPanel({
             <CheckCircle2 size={24} strokeWidth={2} color="var(--success)" />
           ) : isDeny ? (
             <XCircle size={24} strokeWidth={2} color="var(--danger)" />
+          ) : isFailed ? (
+            <AlertOctagon size={24} strokeWidth={2} color="var(--danger)" />
           ) : isEscalate ? (
             <AlertTriangle size={24} strokeWidth={2} color="var(--warning)" />
           ) : (
@@ -103,14 +115,20 @@ export function DecisionPanel({
                   fontWeight: 600,
                   color: isAllow
                     ? "var(--success)"
-                    : isDeny
+                    : isDeny || isFailed
                     ? "var(--danger)"
                     : isEscalate
                     ? "var(--warning)"
                     : "var(--text)",
                 }}
               >
-                {verdict ? `VERDICT: ${verdict}` : "Evaluation in progress"}
+                {isFailed
+                  ? "Processing failed"
+                  : verdict
+                  ? `VERDICT: ${verdict}`
+                  : phase === "not-started"
+                  ? "Not started"
+                  : "Evaluation in progress"}
               </span>
             </div>
             <p
@@ -120,12 +138,20 @@ export function DecisionPanel({
                 margin: "4px 0 0 0",
               }}
             >
-              {isAllow
+              {isFailed
+                ? (failureMessage ?? "The backend did not report a reason.")
+                : hitlResolved && (isAllow || isDeny)
+                ? `Decided by a human reviewer: ${isAllow ? "approved" : "rejected"}.`
+                : isAllow
                 ? "Autonomous execution permitted: Deterministic guardrails and policy criteria verified."
                 : isDeny
                 ? "Request denied: Violates policy constraints or failed deterministic checks."
                 : isEscalate
-                ? "Escalated for human oversight: High risk or value exceeding autonomous threshold."
+                ? hitlResolved
+                  ? "The review decision is recorded and the pipeline is continuing."
+                  : "Escalated for human oversight."
+                : phase === "not-started"
+                ? "This case has been received. Processing has not started."
                 : "Awaiting pipeline evaluation completion."}
             </p>
           </div>
@@ -133,7 +159,7 @@ export function DecisionPanel({
       </div>
 
       {/* Human Review Escalation Banner (when case is paused at HUMAN_REVIEW) */}
-      {isEscalate && !hitlResolved && onApproveReview && onRejectReview && (
+      {isWaiting && !hitlResolved && (
         <div
           style={{
             border: "1px solid var(--warning)",
@@ -199,11 +225,7 @@ export function DecisionPanel({
                   cursor: isReviewing ? "not-allowed" : "pointer",
                 }}
               >
-                Approve full amount (
-                {recommendedAmount !== undefined
-                  ? formatINR(recommendedAmount)
-                  : "Full"}
-                )
+                Approve full amount ({formatINR(requestedAmount)})
               </button>
 
               {/* Toggle modified amount input */}
@@ -281,6 +303,8 @@ export function DecisionPanel({
                   <input
                     id="modified-amount-input"
                     type="number"
+                    min="0.01"
+                    step="0.01"
                     value={modAmount}
                     onChange={(e) => setModAmount(e.target.value)}
                     placeholder="Enter amount"
@@ -340,7 +364,7 @@ export function DecisionPanel({
                     fontWeight: 500,
                   }}
                 >
-                  Rejection reason:
+                  Rejection reason (at least {MIN_REASON_LENGTH} characters):
                 </label>
                 <input
                   id="reject-reason-input"
@@ -362,8 +386,8 @@ export function DecisionPanel({
                 <div>
                   <button
                     type="button"
-                    disabled={isReviewing || !rejectReason.trim()}
-                    onClick={() => onRejectReview(rejectReason)}
+                    disabled={isReviewing || rejectReason.trim().length < MIN_REASON_LENGTH}
+                    onClick={() => onRejectReview(rejectReason.trim())}
                     style={{
                       height: 32,
                       padding: "0 14px",
@@ -386,7 +410,7 @@ export function DecisionPanel({
       )}
 
       {/* Rejection notice if verdict is DENY */}
-      {(isDeny || rejectionReason) && (
+      {isDeny && (
         <div
           style={{
             border: "1px solid var(--danger)",
@@ -423,8 +447,7 @@ export function DecisionPanel({
                 margin: 0,
               }}
             >
-              {rejectionReason ||
-                "Dispute was rejected by compliance review. Policy conditions or verification checks failed."}
+              {rejectionReason || "Not available"}
             </p>
           </div>
         </div>
@@ -462,7 +485,19 @@ export function DecisionPanel({
                 marginTop: 4,
               }}
             >
-              {decision.replace("_", " ")}
+              {decision?.replaceAll("_", " ") ?? "Not available"}
+              {recommendedAmount !== undefined && (
+                <div
+                  style={{
+                    fontSize: 12,
+                    fontWeight: 400,
+                    color: "var(--text-muted)",
+                    fontVariantNumeric: "tabular-nums",
+                  }}
+                >
+                  {formatINR(recommendedAmount)}
+                </div>
+              )}
             </div>
           </div>
 
@@ -475,7 +510,11 @@ export function DecisionPanel({
                 fontWeight: 500,
               }}
             >
-              {hasModifiedAmount ? "AMOUNT (ADJUSTED)" : "AMOUNT"}
+              {hasModifiedAmount
+                ? "AMOUNT (ADJUSTED)"
+                : approvedAmount !== undefined
+                ? "APPROVED AMOUNT"
+                : "REQUESTED AMOUNT"}
             </span>
 
             {hasModifiedAmount ? (
@@ -497,7 +536,7 @@ export function DecisionPanel({
                   }}
                   title="Original requested amount"
                 >
-                  {formatINR(recommendedAmount!)}
+                  {formatINR(requestedAmount)}
                 </span>
                 <span
                   style={{
@@ -508,7 +547,7 @@ export function DecisionPanel({
                   }}
                   title="Reviewer approved amount"
                 >
-                  {formatINR(approvedAmount!)}
+                  {formatINR(approvedAmount)}
                 </span>
               </div>
             ) : (
@@ -521,11 +560,7 @@ export function DecisionPanel({
                   fontVariantNumeric: "tabular-nums",
                 }}
               >
-                {approvedAmount !== undefined
-                  ? formatINR(approvedAmount)
-                  : recommendedAmount !== undefined
-                  ? formatINR(recommendedAmount)
-                  : "—"}
+                {formatINR(approvedAmount ?? requestedAmount)}
               </div>
             )}
           </div>
@@ -551,7 +586,7 @@ export function DecisionPanel({
                 fontVariantNumeric: "tabular-nums",
               }}
             >
-              {Math.round(confidence * 100)}%
+              {confidence === undefined ? "Not available" : `${Math.round(confidence * 100)}%`}
             </div>
           </div>
 
@@ -567,35 +602,13 @@ export function DecisionPanel({
               RISK LEVEL
             </span>
             <div style={{ marginTop: 4 }}>
-              <span
-                style={{
-                  fontSize: 12,
-                  fontWeight: 600,
-                  padding: "2px 8px",
-                  borderRadius: 999,
-                  background:
-                    riskLevel === "LOW"
-                      ? "var(--success-soft)"
-                      : riskLevel === "MEDIUM"
-                      ? "var(--warning-soft)"
-                      : "var(--danger-soft)",
-                  color:
-                    riskLevel === "LOW"
-                      ? "var(--success)"
-                      : riskLevel === "MEDIUM"
-                      ? "var(--warning)"
-                      : "var(--danger)",
-                }}
-              >
-                {riskLevel}
-              </span>
+              <RiskChip risk={riskLevel} size="sm" />
             </div>
           </div>
         </div>
 
         {/* Reasoning Summary */}
-        {reasoningSummary && (
-          <div
+        <div
             style={{
               paddingTop: 14,
               borderTop: "1px solid var(--border)",
@@ -620,10 +633,9 @@ export function DecisionPanel({
                 margin: 0,
               }}
             >
-              {reasoningSummary}
+              {reasoningSummary ?? "Not available"}
             </p>
-          </div>
-        )}
+        </div>
       </div>
     </div>
   );

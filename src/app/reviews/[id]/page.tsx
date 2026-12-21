@@ -279,7 +279,7 @@ export default function ReviewDetailPage() {
         });
       } else if (dialogConfig.actionType === "modify") {
         await resolveHumanReview(caseRecord.id, "APPROVED", {
-          modifiedAmount: dialogConfig.payload?.modifiedAmount,
+          amount: dialogConfig.payload?.modifiedAmount,
         });
         showToast({
           title: "Adjusted refund approved",

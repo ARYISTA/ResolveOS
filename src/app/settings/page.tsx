@@ -15,15 +15,16 @@ import {
 } from "lucide-react";
 import { useApp } from "@/state/AppContext";
 import {
+  errorMessage,
   testConnection,
   login,
   logout,
-  getAuthToken,
 } from "@/lib/api/client";
 import { resetMockData } from "@/lib/api/cases";
 
 export default function SettingsPage() {
-  const { state, dispatch, showToast } = useApp();
+  const { state, dispatch, session, showToast } = useApp();
+  const hasToken = session.status === "active";
 
   // Local state for URLs
   const [apiBaseUrl, setApiBaseUrl] = useState(state.apiBaseUrl);
@@ -39,14 +40,10 @@ export default function SettingsPage() {
   } | null>(null);
 
   // Auth form state
-  const [username, setUsername] = useState("admin");
+  const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
-  // Initial token status. The token is held in memory only (lib/api/client), so it is
-  // always null on a full page load and server render; reading it in the initialiser is
-  // hydration-safe and avoids a setState-in-effect.
-  const [hasToken, setHasToken] = useState(() => Boolean(getAuthToken()));
 
   // Synchronize local input state if AppContext changes. Adjusted during render rather
   // than in an effect (https://react.dev/learn/you-might-not-need-an-effect#adjusting-some-state-when-a-prop-changes).
@@ -122,8 +119,7 @@ export default function SettingsPage() {
     setAuthLoading(true);
     setAuthError(null);
     try {
-      await login(username, password);
-      setHasToken(true);
+      await login(username.trim(), password);
       setPassword("");
       showToast({
         title: "Authenticated successfully",
@@ -131,7 +127,7 @@ export default function SettingsPage() {
         type: "success",
       });
     } catch (err) {
-      setAuthError(err instanceof Error ? err.message : "Authentication failed");
+      setAuthError(errorMessage(err, "Authentication failed"));
     } finally {
       setAuthLoading(false);
     }
@@ -140,7 +136,6 @@ export default function SettingsPage() {
   // Auth logout handler
   const handleLogout = () => {
     logout();
-    setHasToken(false);
     showToast({
       title: "Signed out",
       message: "Session token cleared from memory.",
@@ -161,12 +156,12 @@ export default function SettingsPage() {
   // Switch mode with auto connection check if switching to live
   const handleModeSwitch = async (newMode: "mock" | "live") => {
     if (newMode === "live") {
-      const res = await testConnection(apiBaseUrl);
+      const res = await testConnection(state.apiBaseUrl);
       if (!res.ok) {
         dispatch({ type: "SET_FALLBACK", active: true });
         showToast({
           title: "Backend unreachable",
-          message: "Could not reach live backend. Mock mode remains active as fallback.",
+          message: "Could not reach the live backend, so the mode was not changed.",
           type: "warning",
         });
         return;
@@ -320,10 +315,14 @@ export default function SettingsPage() {
         <form onSubmit={handleSaveEndpoints} style={{ display: "flex", flexDirection: "column", gap: 16 }}>
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
             <div>
-              <label style={{ display: "block", fontSize: 13, fontWeight: 500, marginBottom: 6 }}>
+              <label
+                htmlFor="api-base-url"
+                style={{ display: "block", fontSize: 13, fontWeight: 500, marginBottom: 6 }}
+              >
                 API base URL
               </label>
               <input
+                id="api-base-url"
                 type="text"
                 value={apiBaseUrl}
                 onChange={(e) => setApiBaseUrl(e.target.value)}
@@ -344,10 +343,14 @@ export default function SettingsPage() {
             </div>
 
             <div>
-              <label style={{ display: "block", fontSize: 13, fontWeight: 500, marginBottom: 6 }}>
+              <label
+                htmlFor="ws-base-url"
+                style={{ display: "block", fontSize: 13, fontWeight: 500, marginBottom: 6 }}
+              >
                 WebSocket base URL
               </label>
               <input
+                id="ws-base-url"
                 type="text"
                 value={wsUrl}
                 onChange={(e) => setWsUrl(e.target.value)}
@@ -513,9 +516,9 @@ export default function SettingsPage() {
             }}
           >
             <div>
-              <strong style={{ fontSize: 13, display: "block" }}>Active session token</strong>
+              <strong style={{ fontSize: 13, display: "block" }}>Signed in as</strong>
               <code style={{ fontSize: 12, color: "var(--text-muted)" }}>
-                Authorization: Bearer eyJhbGci...[SECURE]
+                {session.user}
               </code>
             </div>
             <button
@@ -539,11 +542,16 @@ export default function SettingsPage() {
         ) : (
           <form onSubmit={handleLogin} style={{ display: "grid", gridTemplateColumns: "1fr 1fr auto", gap: 12, alignItems: "flex-end" }}>
             <div>
-              <label style={{ display: "block", fontSize: 12, fontWeight: 500, marginBottom: 4 }}>
-                Username
+              <label
+                htmlFor="login-email"
+                style={{ display: "block", fontSize: 12, fontWeight: 500, marginBottom: 4 }}
+              >
+                Email
               </label>
               <input
-                type="text"
+                id="login-email"
+                type="email"
+                autoComplete="username"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 required
@@ -561,11 +569,16 @@ export default function SettingsPage() {
             </div>
 
             <div>
-              <label style={{ display: "block", fontSize: 12, fontWeight: 500, marginBottom: 4 }}>
+              <label
+                htmlFor="login-password"
+                style={{ display: "block", fontSize: 12, fontWeight: 500, marginBottom: 4 }}
+              >
                 Password
               </label>
               <input
+                id="login-password"
                 type="password"
+                autoComplete="current-password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="••••••••"
@@ -820,6 +833,7 @@ export default function SettingsPage() {
             >
               <input
                 type="checkbox"
+                aria-label="Force human review (HITL)"
                 checked={state.forceEscalation}
                 onChange={(e) =>
                   dispatch({

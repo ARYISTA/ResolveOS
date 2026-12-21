@@ -21,22 +21,17 @@ import {
 } from "lucide-react";
 import { getCases } from "@/lib/api/cases";
 import { formatINR, formatISTDate } from "@/lib/utils";
-import { useApp } from "@/state/AppContext";
-import { getDomain } from "@/lib/domains";
-import { StatusChip, CaseStatus } from "@/components/case/StatusChip";
+import { useApp, useActiveCompany } from "@/state/AppContext";
+import { StatusChip } from "@/components/case/StatusChip";
 import { RiskChip } from "@/components/case/RiskChip";
-import type { CaseRecord, Risk, Verdict } from "@/lib/schemas";
+import type { CaseRecord, CaseStatus, Risk, Verdict } from "@/lib/schemas";
 
 function CasesTableContent() {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const { state } = useApp();
-  const domainConfig = getDomain(state.domain || "banking");
-  const activeCompany =
-    domainConfig?.companies.find((c) => c.id === state.companyId) ||
-    domainConfig?.companies[0] ||
-    null;
+  const activeCompany = useActiveCompany();
 
   // Extract filter parameters from URL query string
   const currentSearch = searchParams.get("search") || "";
@@ -97,7 +92,8 @@ function CasesTableContent() {
 
   // A plain value (not `activeCompany?.id` inline) so the React Compiler can
   // preserve the useCallback dependencies below.
-  const companyId = activeCompany?.id || undefined;
+  // Live mode: the backend scopes every response to the signed-in user's tenant.
+  const companyId = state.mode === "live" ? undefined : activeCompany?.id;
 
   // Fetch cases from API. State is only updated in promise callbacks, so this can run
   // from an effect (react-hooks/set-state-in-effect). getCases is async and never
@@ -1048,7 +1044,7 @@ function CasesTableContent() {
 
                       {/* Risk Chip */}
                       <td style={{ padding: "12px 16px" }}>
-                        <RiskChip risk={c.riskLevel || "LOW"} size="sm" />
+                        <RiskChip risk={c.riskLevel} size="sm" />
                       </td>
 
                       {/* Outcome */}
