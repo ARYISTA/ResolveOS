@@ -107,7 +107,7 @@ A fixture fails every test on any console error or warning, uncaught exception, 
 
 The live run used a disposable pgvector container bound to localhost, throwaway random credentials, and the existing backend jar with the demo profile. The backend repository was not modified. One journey covers UI login (`POST /api/auth/login` 200, JWT held in memory), switching to Live mode, the dashboard (`/api/metrics/summary` 200), the cases table showing a backend ticket, case detail rendering with an accepted `/ws/cases/{id}` handshake, and the review queue (`/api/escalations` 200). **It passes on both Next 14 and Next 16.**
 
-During the upgrade, two tests were marked `test.fail()` because they document defects that **exist on the Next 14 baseline too** (issues 1 and 2 below). A fix for issue 1 has since been merged and its marker removed, but its live behaviour is still to be verified (see issue 1); issue 2 is still marked. When a defect is fixed, Playwright flags the test so the marker can be removed.
+During the upgrade, two tests were marked `test.fail()` because they document defects that **exist on the Next 14 baseline too** (issues 1 and 2 below). A fix for issue 1 has since been merged and its marker removed, but its live behaviour is still to be verified (see issue 1); issue 2 was fixed on branch `fe-live-reliability` and its marker removed (see the status note after the issue list). When a defect is fixed, Playwright flags the test so the marker can be removed.
 
 These results come from localhost against a demo backend. They are not evidence of production readiness.
 
@@ -121,6 +121,8 @@ To reproduce, start the backend (demo profile) with `FRONTEND_ORIGIN=http://127.
 4. **WebSocket authentication (backend).** `/ws/cases/*` accepts handshakes without `access_token`, and allowed origin patterns include `*`.
 5. **Unauthenticated metrics (backend).** `GET /api/metrics/summary` returns 200 without a token.
 6. **Demo seed data has no tickets**, so the live review queue is empty. The adjudication page content is static (audit finding F-06) and is covered in mock mode.
+
+**Status on branch `fe-live-reliability` (2026-12-21).** Issues 2, 3 and 6 (F-06) are fixed in the frontend: disputes use the tenant's customers and transactions (UUIDs) and errors are shown in the form; escalation and ingestion events use `/ws/tenant`; the review page shows each case's own evidence or an explicit empty state. Issue 1 is addressed by a rewritten case subscription (one shared, ref-counted socket per case with backoff, sequence numbers and resync). The client now sends `access_token` on every socket and uses `/actuator/health` for connection checks, matching backend issues 4 and 5, which the backend branch `m1-money-path-integrity` fixes. These fixes are tested in mock mode and against a **stubbed** backend (`tests/e2e/stubbed-live.spec.ts`, Playwright request and WebSocket interception). **The live suite has not been run on this branch**, because no backend or database was available. Run `npm run test:e2e:live` before relying on the live behaviour.
 
 ## CI
 
