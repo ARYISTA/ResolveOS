@@ -306,6 +306,8 @@ export interface CaseRecord {
   escalationReason?: string;
   riskLevel?: Risk;
   outcome?: Verdict;
+  /** Who decided a finished mock case. Live totals are counted by the backend. */
+  resolvedBy?: "AUTOMATION" | "HUMAN";
   resolution?: CaseResolution;
   riskFactors?: string[];
   // Present on live case details only:
