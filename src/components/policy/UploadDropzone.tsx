@@ -11,10 +11,13 @@ export interface PolicyFileInfo {
 
 interface UploadDropzoneProps {
   selectedFile: PolicyFileInfo | null;
-  onSelectFile: (file: PolicyFileInfo) => void;
+  /** `file` is absent for the bundled sample. */
+  onSelectFile: (info: PolicyFileInfo, file?: File) => void;
   onClearFile: () => void;
   samplePolicyPath?: string;
   isIngesting?: boolean;
+  /** Live mode has no sample document to upload. */
+  allowSample?: boolean;
 }
 
 const MAX_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB
@@ -32,6 +35,7 @@ export function UploadDropzone({
   onClearFile,
   samplePolicyPath,
   isIngesting = false,
+  allowSample = true,
 }: UploadDropzoneProps) {
   const [isDragOver, setIsDragOver] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -54,11 +58,14 @@ export function UploadDropzone({
       return;
     }
 
-    onSelectFile({
-      name: file.name,
-      size: file.size,
-      isSample: false,
-    });
+    onSelectFile(
+      {
+        name: file.name,
+        size: file.size,
+        isSample: false,
+      },
+      file
+    );
   };
 
   const handleDragOver = (e: DragEvent<HTMLDivElement>) => {
@@ -250,9 +257,9 @@ export function UploadDropzone({
               Browse file
             </button>
 
-            <span style={{ fontSize: 13, color: "var(--text-faint)" }}>or</span>
+            {allowSample && <span style={{ fontSize: 13, color: "var(--text-faint)" }}>or</span>}
 
-            <button
+            {allowSample && <button
               type="button"
               onClick={handleUseSample}
               style={{
@@ -268,7 +275,7 @@ export function UploadDropzone({
               }}
             >
               Use sample policy
-            </button>
+            </button>}
           </div>
         </div>
       ) : (
