@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, ChangeEvent } from "react";
+import { useState, useEffect, useCallback, useRef, ChangeEvent } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { useForm, useWatch } from "react-hook-form";
@@ -14,11 +14,19 @@ import {
   X,
   Eye,
 } from "lucide-react";
-import { useApp } from "@/state/AppContext";
+import { InlineAlert } from "@/components/shell/InlineAlert";
+import { useApp, useActiveCompany } from "@/state/AppContext";
 import { getDomain } from "@/lib/domains";
-import { createCase } from "@/lib/api/cases";
+import { createCase, startCase } from "@/lib/api/cases";
+import { errorMessage } from "@/lib/api/client";
+import {
+  getCustomers,
+  getTransactions,
+  type CustomerSummary,
+  type TransactionSummary,
+} from "@/lib/api/tenant";
 import { formatINR } from "@/lib/utils";
-import type { ScenarioPreset, MockTransaction } from "@/lib/schemas";
+import type { CaseRecord, ScenarioPreset } from "@/lib/schemas";
 
 // ─── Zod validation schema for customer complaint ─────────────────────────────
 
@@ -44,17 +52,29 @@ type ComplaintFormValues = z.output<typeof complaintSchema>;
 
 export default function CustomerSimulatorPage() {
   const router = useRouter();
-  const { state } = useApp();
+  const { state, tenant, showToast } = useApp();
+  const isLive = state.mode === "live";
 
-  const domainConfig = state.domain ? getDomain(state.domain) : null;
-  const activeCompany =
-    domainConfig?.companies.find((c) => c.id === state.companyId) || null;
+  // Mock mode needs a company chosen in setup; Live mode uses the signed-in tenant.
+  const domain = isLive ? tenant?.domain : state.domain;
+  const domainConfig = domain ? getDomain(domain) : null;
+  const mockCompany = isLive
+    ? null
+    : domainConfig?.companies.find((c) => c.id === state.companyId) || null;
+  const companyName = useActiveCompany()?.name ?? "Your organization";
+  const presets = domainConfig?.presets ?? [];
 
   // Selected preset, customer, and transaction
   const [selectedPresetId, setSelectedPresetId] = useState<string>("");
   const [selectedCustomerId, setSelectedCustomerId] = useState<string>("");
   const [selectedTransactionId, setSelectedTransactionId] = useState<string>("");
   const [attachmentName, setAttachmentName] = useState<string | null>(null);
+
+  const [liveCustomers, setLiveCustomers] = useState<CustomerSummary[] | null>(null);
+  const [liveTransactions, setLiveTransactions] = useState<TransactionSummary[] | null>(null);
+  const [liveError, setLiveError] = useState<unknown>(null);
+  const latestCustomer = useRef("");
+  const [submitError, setSubmitError] = useState<string | null>(null);
 
   // Customer status view state (simulated status sheet preview)
   const [submittedCaseId, setSubmittedCaseId] = useState<string | null>(null);
@@ -83,7 +103,7 @@ export default function CustomerSimulatorPage() {
   // (https://react.dev/learn/you-might-not-need-an-effect#adjusting-some-state-when-a-prop-changes);
   // `!selectedCustomerId` makes it run once per seeding.
   const [amountSeed, setAmountSeed] = useState<{ amount: number } | null>(null);
-  if (domainConfig && domainConfig.customers.length > 0 && !selectedCustomerId) {
+  if (!isLive && domainConfig && domainConfig.customers.length > 0 && !selectedCustomerId) {
     const firstCust = domainConfig.customers[0];
     setSelectedCustomerId(firstCust.id);
 
@@ -104,13 +124,25 @@ export default function CustomerSimulatorPage() {
     }
   }, [amountSeed, setValue]);
 
+  const customers: CustomerSummary[] = isLive
+    ? (liveCustomers ?? [])
+    : (domainConfig?.customers ?? []);
+  const customerTransactions: TransactionSummary[] = isLive
+    ? (liveTransactions ?? [])
+    : (domainConfig?.transactions ?? []).filter((t) => t.customerId === selectedCustomerId);
+
   // When customer changes, update transactions
   const handleCustomerChange = (e: ChangeEvent<HTMLSelectElement>) => {
     const custId = e.target.value;
     setSelectedCustomerId(custId);
     setSelectedPresetId("");
 
-    if (domainConfig) {
+    if (isLive) {
+      setSelectedTransactionId("");
+      setLiveTransactions(null);
+      setLiveError(null);
+      void loadLive(custId);
+    } else if (domainConfig) {
       const custTxns = domainConfig.transactions.filter(
         (t) => t.customerId === custId
       );
@@ -121,8 +153,50 @@ export default function CustomerSimulatorPage() {
     }
   };
 
+  // Live mode: customers and transactions are the tenant's own records. Their IDs are the
+  // backend's UUIDs, so the bundled fixtures cannot be used for a live dispute.
+  // Without a customer ID, loads the customer list and selects the first one.
+  const loadLive = useCallback(
+    (customerId?: string) => {
+      const customer: Promise<string | undefined> = customerId
+        ? Promise.resolve(customerId)
+        : getCustomers().then((items) => {
+            setLiveCustomers(items);
+            return items[0]?.id;
+          });
+      return customer
+        .then((id) => {
+          if (!id) return;
+          latestCustomer.current = id;
+          setSelectedCustomerId(id);
+          return getTransactions(id).then((items) => {
+            // The user may have picked another customer meanwhile.
+            if (latestCustomer.current !== id) return;
+            setLiveTransactions(items);
+            if (items.length > 0) {
+              setSelectedTransactionId(items[0].id);
+              setValue("requestedAmount", items[0].amount);
+            }
+          });
+        })
+        .catch((err: unknown) => {
+          if (!customerId || latestCustomer.current === customerId) setLiveError(err);
+        });
+    },
+    [setValue]
+  );
+
+  useEffect(() => {
+    if (isLive) void loadLive();
+  }, [isLive, loadLive]);
+
+  const retryLive = () => {
+    setLiveError(null);
+    void loadLive(selectedCustomerId || undefined);
+  };
+
   // When transaction changes, update default amount
-  const handleTransactionSelect = (txn: MockTransaction) => {
+  const handleTransactionSelect = (txn: { id: string; amount: number }) => {
     setSelectedTransactionId(txn.id);
     setValue("requestedAmount", txn.amount);
   };
@@ -130,10 +204,13 @@ export default function CustomerSimulatorPage() {
   // When preset is selected, fill everything
   const handlePresetSelect = (preset: ScenarioPreset) => {
     setSelectedPresetId(preset.id);
-    setSelectedCustomerId(preset.customerId);
-    setSelectedTransactionId(preset.transactionId);
     setValue("message", preset.message);
     setValue("requestedAmount", preset.requestedAmount);
+    // A preset's customer and transaction exist only in the bundled fixtures.
+    if (isLive) return;
+
+    setSelectedCustomerId(preset.customerId);
+    setSelectedTransactionId(preset.transactionId);
 
     if (preset.tag === "Valid" || preset.tag === "Needs human") {
       setAttachmentName("transaction_receipt.pdf");
@@ -146,39 +223,54 @@ export default function CustomerSimulatorPage() {
 
   // Submit case
   const onSubmitComplaint = async (values: ComplaintFormValues) => {
-    if (!domainConfig || !activeCompany) return;
+    const currentCustomer = customers.find((c) => c.id === selectedCustomerId);
+    const currentTxn = customerTransactions.find((t) => t.id === selectedTransactionId);
+    if (!currentCustomer || !currentTxn) {
+      setSubmitError("Select a customer and a transaction to dispute.");
+      return;
+    }
+    const currentPreset = isLive ? undefined : presets.find((p) => p.id === selectedPresetId);
 
-    const currentCustomer = domainConfig.customers.find(
-      (c) => c.id === selectedCustomerId
-    );
-    const currentTxn = domainConfig.transactions.find(
-      (t) => t.id === selectedTransactionId
-    );
-    const currentPreset = domainConfig.presets.find(
-      (p) => p.id === selectedPresetId
-    );
-
+    // Mock mode only: the backend decides this itself in Live mode.
     const triggersHitl =
       currentPreset?.triggersHitl ??
-      values.requestedAmount > activeCompany.autoApproveThreshold;
+      values.requestedAmount > (mockCompany?.autoApproveThreshold ?? Infinity);
 
-    const created = await createCase({
-      domain: state.domain!,
-      companyId: activeCompany.id,
-      customerId: selectedCustomerId,
-      customerName: currentCustomer?.name || "Customer",
-      customerTier: currentCustomer?.tier || "Standard",
-      transactionId: selectedTransactionId,
-      transactionAmount: currentTxn?.amount || values.requestedAmount,
-      requestedAmount: values.requestedAmount,
-      message: values.message,
-      presetId: selectedPresetId || undefined,
-      presetTag: currentPreset?.tag,
-      triggersHitl,
-      failNode: currentPreset?.failNode,
-      hitlModifiedAmount: currentPreset?.hitlModifiedAmount,
-      attachmentName: attachmentName || undefined,
-    });
+    setSubmitError(null);
+    let created: CaseRecord;
+    try {
+      created = await createCase({
+        domain: domain ?? "banking",
+        companyId: mockCompany?.id ?? tenant?.slug ?? "",
+        customerId: selectedCustomerId,
+        customerName: currentCustomer.name,
+        customerTier: currentCustomer.tier,
+        transactionId: selectedTransactionId,
+        transactionAmount: currentTxn.amount,
+        requestedAmount: values.requestedAmount,
+        message: values.message,
+        presetId: selectedPresetId || undefined,
+        presetTag: currentPreset?.tag,
+        triggersHitl,
+        failNode: currentPreset?.failNode,
+        hitlModifiedAmount: currentPreset?.hitlModifiedAmount,
+        attachmentName: attachmentName || undefined,
+      });
+    } catch (err) {
+      setSubmitError(errorMessage(err, "The dispute could not be submitted."));
+      return;
+    }
+
+    // The ticket exists from here on. If it cannot be started, the case page offers it again.
+    try {
+      await startCase(created.id);
+    } catch (err) {
+      showToast({
+        title: "Processing not started",
+        message: errorMessage(err, "The dispute was recorded but could not be started."),
+        type: "danger",
+      });
+    }
 
     setSubmittedCaseId(created.id);
     setSubmittedMessage(values.message);
@@ -191,7 +283,7 @@ export default function CustomerSimulatorPage() {
 
   // ─── Empty state: No active company ─────────────────────────────────────────
 
-  if (!domainConfig || !activeCompany) {
+  if (!isLive && !mockCompany) {
     return (
       <div
         style={{
@@ -263,11 +355,6 @@ export default function CustomerSimulatorPage() {
     );
   }
 
-  // Filter transactions for selected customer
-  const customerTransactions = domainConfig.transactions.filter(
-    (t) => t.customerId === selectedCustomerId
-  );
-
   return (
     <div
       style={{
@@ -306,7 +393,7 @@ export default function CustomerSimulatorPage() {
               marginBottom: 8,
             }}
           >
-            <span>{activeCompany.name}</span>
+            <span>{companyName}</span>
             <span>·</span>
             <span>Dispute & Resolution Center</span>
           </div>
@@ -346,9 +433,7 @@ export default function CustomerSimulatorPage() {
             id="preset-select"
             value={selectedPresetId}
             onChange={(e) => {
-              const preset = domainConfig.presets.find(
-                (p) => p.id === e.target.value
-              );
+              const preset = presets.find((p) => p.id === e.target.value);
               if (preset) handlePresetSelect(preset);
             }}
             style={{
@@ -364,7 +449,7 @@ export default function CustomerSimulatorPage() {
             }}
           >
             <option value="">Choose preset scenario…</option>
-            {domainConfig.presets.map((p) => (
+            {presets.map((p) => (
               <option key={p.id} value={p.id}>
                 [{p.tag}] {p.label}
               </option>
@@ -404,7 +489,7 @@ export default function CustomerSimulatorPage() {
                   color: "var(--warning)",
                 }}
               >
-                STATUS: UNDER REVIEW
+                STATUS: SUBMITTED
               </span>
               <span
                 style={{
@@ -457,7 +542,7 @@ export default function CustomerSimulatorPage() {
             }}
           >
             Expected next step: Our automated verification system is evaluating
-            your dispute against {activeCompany.name} resolution rules. If manual
+            your dispute against {companyName} resolution rules. If manual
             confirmation is required, our team will review the claim within 24
             hours.
           </p>
@@ -505,6 +590,7 @@ export default function CustomerSimulatorPage() {
                 id="customer-select"
                 value={selectedCustomerId}
                 onChange={handleCustomerChange}
+                disabled={customers.length === 0}
                 style={{
                   height: 32,
                   padding: "0 8px",
@@ -516,14 +602,39 @@ export default function CustomerSimulatorPage() {
                   cursor: "pointer",
                 }}
               >
-                {domainConfig.customers.map((c) => (
+                {customers.map((c) => (
                   <option key={c.id} value={c.id}>
-                    {c.name} ({c.tier} Tier · {c.historyCount} txns)
+                    {c.name} ({c.tier} Tier · {c.historyCount} {isLive ? "past disputes" : "txns"})
                   </option>
                 ))}
               </select>
             </div>
           </div>
+
+          {isLive && liveError !== null && (
+            <div style={{ display: "flex", flexDirection: "column", gap: 8, alignItems: "flex-start" }}>
+              <InlineAlert>
+                {errorMessage(liveError, "Customers and transactions could not be loaded.")}
+              </InlineAlert>
+              <button
+                type="button"
+                onClick={retryLive}
+                style={{
+                  height: 32,
+                  padding: "0 14px",
+                  borderRadius: 8,
+                  border: "1px solid var(--border)",
+                  background: "var(--surface)",
+                  color: "var(--text)",
+                  fontSize: 13,
+                  fontWeight: 500,
+                  cursor: "pointer",
+                }}
+              >
+                Retry
+              </button>
+            </div>
+          )}
 
           {/* Transactions Picker Table */}
           <div>
@@ -583,6 +694,22 @@ export default function CustomerSimulatorPage() {
                   </tr>
                 </thead>
                 <tbody>
+                  {customerTransactions.length === 0 && (
+                    <tr style={{ height: 40 }}>
+                      <td
+                        colSpan={6}
+                        style={{ padding: "0 12px", textAlign: "center", color: "var(--text-muted)" }}
+                      >
+                        {liveError !== null
+                          ? "Not available"
+                          : isLive && liveCustomers?.length === 0
+                          ? "This organization has no customers yet."
+                          : isLive && liveTransactions === null
+                          ? "Loading transactions…"
+                          : "This customer has no transactions."}
+                      </td>
+                    </tr>
+                  )}
                   {customerTransactions.map((t) => {
                     const isSelected = selectedTransactionId === t.id;
                     return (
@@ -710,7 +837,8 @@ export default function CustomerSimulatorPage() {
                 <input
                   id="requestedAmount"
                   type="number"
-                  step="100"
+                  step={isLive ? "0.01" : "100"}
+                  aria-invalid={!!errors.requestedAmount}
                   {...register("requestedAmount")}
                   style={{
                     width: "100%",
@@ -763,6 +891,8 @@ export default function CustomerSimulatorPage() {
           >
             <textarea
               id="dispute-message"
+              aria-label="Dispute message"
+              aria-invalid={!!errors.message}
               rows={4}
               placeholder="Describe what occurred, transaction details, and why a refund is required..."
               {...register("message")}
@@ -779,7 +909,7 @@ export default function CustomerSimulatorPage() {
             />
 
             {/* Attachment chip (display-only) */}
-            {attachmentName && (
+            {!isLive && attachmentName && (
               <div
                 style={{
                   display: "inline-flex",
@@ -825,7 +955,8 @@ export default function CustomerSimulatorPage() {
               }}
             >
               <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-                {!attachmentName && (
+                {/* The backend does not accept attachments */}
+                {!isLive && !attachmentName && (
                   <button
                     type="button"
                     onClick={() => setAttachmentName("evidence_receipt.pdf")}
@@ -859,7 +990,7 @@ export default function CustomerSimulatorPage() {
 
               <button
                 type="submit"
-                disabled={isSubmitting}
+                disabled={isSubmitting || (isLive && !selectedTransactionId)}
                 style={{
                   height: 36,
                   padding: "0 18px",
@@ -893,6 +1024,8 @@ export default function CustomerSimulatorPage() {
               {errors.message.message}
             </p>
           )}
+
+          {submitError && <InlineAlert>{submitError}</InlineAlert>}
         </div>
       </form>
     </div>
