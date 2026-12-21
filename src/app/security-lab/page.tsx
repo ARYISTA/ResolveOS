@@ -21,6 +21,7 @@ import {
   getSecurityLabSummary,
 } from "@/lib/api/security";
 import { formatISTDate } from "@/lib/utils";
+import { SimulatedNotice } from "@/components/shell/SimulatedNotice";
 import type {
   SecurityAttackPreset,
   SecurityAttackResult,
@@ -247,8 +248,8 @@ export default function SecurityLabPage() {
               marginTop: 4,
             }}
           >
-            Demonstrating defense-in-depth security layers against adversarial
-            attacks. Zero leaked unauthorized disbursements.
+            Walk through how defense-in-depth security layers are meant to handle
+            adversarial attacks.
           </p>
         </div>
 
@@ -272,6 +273,11 @@ export default function SecurityLabPage() {
           <span>Reset telemetry</span>
         </button>
       </div>
+
+      <SimulatedNotice>
+        Attacks and outcomes on this page are scripted, in Mock and in Live mode. No attack is
+        sent through the resolution pipeline, so these figures are not security test results.
+      </SimulatedNotice>
 
       {/* ─── Active Result Banner (When an attack is launched) ──────────────── */}
       {activeResult && (
@@ -298,11 +304,11 @@ export default function SecurityLabPage() {
             }}
           >
             <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-              <ShieldCheck
-                size={22}
-                color="var(--success)"
-                strokeWidth={2}
-              />
+              {activeResult.blocked ? (
+                <ShieldCheck size={22} color="var(--success)" strokeWidth={2} />
+              ) : (
+                <ShieldAlert size={22} color="var(--danger)" strokeWidth={2} />
+              )}
               <div>
                 <h3
                   style={{
@@ -312,7 +318,9 @@ export default function SecurityLabPage() {
                     margin: 0,
                   }}
                 >
-                  Attack successfully blocked
+                  {activeResult.blocked
+                    ? "Simulated attack blocked"
+                    : "Simulated attack not blocked"}
                 </h3>
                 <span
                   style={{
@@ -623,7 +631,7 @@ export default function SecurityLabPage() {
                     )}
                   </button>
 
-                  {wasRun && (
+                  {wasRun && activeResult?.blocked && (
                     <span
                       style={{
                         display: "inline-flex",
@@ -684,23 +692,13 @@ export default function SecurityLabPage() {
                   margin: "2px 0 0 0",
                 }}
               >
-                Zero leakage across autonomous pipeline execution boundaries
+                Scripted outcomes per layer for the attacks launched here
               </p>
             </div>
 
             <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-              <span
-                style={{
-                  fontSize: 12,
-                  fontWeight: 600,
-                  color: "var(--success)",
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: 4,
-                }}
-              >
-                <CheckCircle2 size={14} />
-                <span>Zero unauthorized leakage</span>
+              <span style={{ fontSize: 12, fontWeight: 600, color: "var(--text-muted)" }}>
+                {summary.totalBlocked} of {summary.totalRun} blocked
               </span>
             </div>
           </div>

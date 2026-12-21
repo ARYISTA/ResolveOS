@@ -23,6 +23,7 @@ import {
 } from "@/lib/api/compare";
 import { downloadCsv } from "@/lib/csv";
 import { formatINR } from "@/lib/utils";
+import { SimulatedNotice } from "@/components/shell/SimulatedNotice";
 import type {
   ComparisonRunResult,
   Decision,
@@ -253,8 +254,7 @@ export default function ComparePage() {
               marginTop: 4,
             }}
           >
-            Benchmark five distinct resolution architectures against ground truth
-            compliance standards.
+            Compare how five resolution architectures would handle the same scenario.
           </p>
         </div>
 
@@ -281,6 +281,11 @@ export default function ComparePage() {
           </button>
         </div>
       </div>
+
+      <SimulatedNotice>
+        Decisions, latencies, costs and accuracy on this page are fixed example values, in Mock
+        and in Live mode. They are not benchmark measurements.
+      </SimulatedNotice>
 
       {/* ─── Scenario Selection Control Card ─────────────────────────────────── */}
       <div
